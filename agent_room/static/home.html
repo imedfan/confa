@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Комната агентов</title>
+  <link rel="stylesheet" href="/static/home.css">
+</head>
+<body>
+  <h1>Новая комната агентов</h1>
+  <form method="post" action="/rooms">
+    <label>Название</label>
+    <input name="title" placeholder="Лимиты по картам" required>
+    <label>Цель комнаты</label>
+    <textarea name="goal" placeholder="Разработчик выясняет у аналитика правила лимитов из ТЗ"></textarea>
+    <label>Лимит сообщений агентов до автопаузы</label>
+    <input name="budget" type="number" value="40" min="0">
+    <small>0 — без лимита. Защита от бесконечной вежливой переписки.</small><br>
+    <button>Создать</button>
+  </form>
+</body>
+</html>

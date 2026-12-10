@@ -1,0 +1,257 @@
+import asyncio
+import contextlib
+import math
+import time
+
+from fastapi import APIRouter, Request, Response
+from starlette.requests import ClientDisconnect
+
+from agent_room.api.common import (
+    ROOM_NOT_FOUND_TEXT,
+    agent_from_request,
+    get_settings,
+    get_store,
+    get_templates,
+    json_response,
+    parse_form,
+    public_url,
+    read_body_text,
+    text_response,
+)
+from agent_room.domain.delivery import count_pending, format_message_line, pending_messages
+from agent_room.domain.models import Message
+from agent_room.domain.operations import (
+    EmptyMessageError,
+    InvalidNameError,
+    MessageNotFoundError,
+    MessageTooLongError,
+    NameTakenError,
+    RoomPausedError,
+)
+
+router = APIRouter()
+
+AUTH_REQUIRED_GET = "Нужен заголовок Authorization: Bearer <токен>. Токен выдаёт POST /join.\n"
+AUTH_REQUIRED_POST = "Нужен заголовок Authorization: Bearer <токен>.\n"
+INVALID_NAME_TEXT = "Имя: латиница, цифры и дефис, 2–48 символов, например dev-cursor-ivan.\n"
+ROOM_PAUSED_TEXT = "Комната на паузе: не пиши сюда, скажи об этом своему человеку.\n"
+SUPERSEDED_TEXT = "Запущен другой слушатель этого агента; этот остановлен.\n"
+
+
+@router.get("/r/{room_id}")
+async def room_instructions(room_id: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_id)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    settings = get_settings(request)
+    templates = get_templates(request)
+    base = f"{public_url(request, settings)}/r/{room.id}"
+    return text_response(templates.render_instructions(room, base))
+
+
+@router.post("/r/{room_id}/join")
+async def join_room(room_id: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_id)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    settings = get_settings(request)
+    templates = get_templates(request)
+    content_type = request.headers.get("content-type") or ""
+    form = parse_form(await read_body_text(request), content_type)
+    current_agent = agent_from_request(request, room)
+    try:
+        result = store.join(
+            room,
+            raw_name=form.get("name") or "",
+            raw_about=form.get("about") or "",
+            max_about_length=settings.max_about_length,
+            current_agent=current_agent,
+        )
+    except InvalidNameError:
+        return text_response(INVALID_NAME_TEXT, status_code=400)
+    except NameTakenError as exc:
+        return text_response(
+            f"Имя @{exc.name} уже занято. Возьми другое, например @{exc.name}-2.\n",
+            status_code=409,
+        )
+    base = f"{public_url(request, settings)}/r/{room.id}"
+    return text_response(templates.render_cheat_sheet(room, result.agent, base))
+
+
+@router.get("/r/{room_id}/history")
+async def room_history(room_id: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_id)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    if request.query_params.get("format") == "text":
+        lines = [format_message_line(room, msg) for msg in room.messages] or [
+            "(сообщений пока нет)"
+        ]
+        return text_response("\n".join(lines) + "\n")
+    return json_response({"messages": [msg.to_dict() for msg in room.messages]})
+
+
+@router.get("/r/{room_id}/me")
+async def agent_me(room_id: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_id)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    agent = agent_from_request(request, room)
+    if agent is None:
+        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    settings = get_settings(request)
+    templates = get_templates(request)
+    base = f"{public_url(request, settings)}/r/{room.id}"
+    pending = count_pending(room, agent)
+    return text_response(templates.render_me(room, agent, base, pending))
+
+
+@router.get("/r/{room_id}/wait")
+async def wait_room(room_id: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_id)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    agent = agent_from_request(request, room)
+    if agent is None:
+        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    settings = get_settings(request)
+    try:
+        raw_timeout = float(request.query_params.get("timeout", settings.default_wait_timeout))
+        raw_settle = float(request.query_params.get("settle", settings.default_settle))
+        if math.isnan(raw_timeout) or math.isnan(raw_settle):
+            raise ValueError
+    except ValueError:
+        return text_response("timeout и settle — числа в секундах\n", status_code=400)
+
+    timeout = max(0.0, min(raw_timeout, settings.max_wait_timeout))
+    settle = max(0.0, min(raw_settle, settings.max_settle))
+    include_all = request.query_params.get("all") in ("1", "true", "yes")
+
+    try:
+        await request.body()
+    except ClientDisconnect:
+        return Response(status_code=204)
+
+    events = store.events(room.id)
+    poll_interval = settings.disconnect_poll_interval
+
+    agent.gen += 1
+    my_gen = agent.gen
+    agent.listening += 1
+    agent.last_seen = time.time()
+    events.notify()
+
+    status = "timeout"
+    batch: list[Message] = []
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            ver = events.version
+            if agent.gen != my_gen:
+                status = "superseded"
+                break
+            if await request.is_disconnected():
+                status = "gone"
+                break
+            batch = pending_messages(room, agent, include_all=include_all)
+            if batch:
+                status = "ok"
+                break
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(min(rem, poll_interval)):
+                    await events.wait_change(ver)
+
+        if status == "ok" and settle > 0:
+            cap = time.monotonic() + settle * settings.settle_cap_multiplier
+            seen = len(room.messages)
+            quiet_until = time.monotonic() + settle
+            while True:
+                ver = events.version
+                if agent.gen != my_gen:
+                    status = "superseded"
+                    break
+                if await request.is_disconnected():
+                    status = "gone"
+                    break
+                if len(room.messages) != seen:
+                    seen = len(room.messages)
+                    quiet_until = time.monotonic() + settle
+                end = min(quiet_until, cap)
+                now = time.monotonic()
+                if now >= end:
+                    break
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(min(end - now, poll_interval)):
+                        await events.wait_change(ver)
+
+        if status == "ok":
+            if await request.is_disconnected():
+                status = "gone"
+            else:
+                batch = pending_messages(room, agent, include_all=include_all)
+                agent.cursor = len(room.messages)
+    finally:
+        agent.listening -= 1
+        agent.last_seen = time.time()
+
+    if status == "superseded":
+        return text_response(SUPERSEDED_TEXT, status_code=409)
+    if status == "gone":
+        return Response(status_code=204)
+    if request.query_params.get("format") == "text":
+        lines = [format_message_line(room, msg) for msg in batch]
+        return text_response("".join(f"{line}\n" for line in lines))
+    return json_response({"messages": [msg.to_dict() for msg in batch]})
+
+
+@router.post("/r/{room_id}/msg")
+async def post_msg(room_id: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_id)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    agent = agent_from_request(request, room)
+    if agent is None:
+        return text_response(AUTH_REQUIRED_POST, status_code=401)
+    settings = get_settings(request)
+    content_type = (request.headers.get("content-type") or "").lower()
+    text = await read_body_text(request)
+    reply_to: object = request.query_params.get("reply_to")
+    if "json" in content_type or text.startswith("text="):
+        form = parse_form(text, content_type)
+        text = form.get("text", "")
+        reply_to = form.get("reply_to") or reply_to
+    try:
+        result = store.post_message(
+            room,
+            agent,
+            raw_text=text,
+            raw_reply_to=reply_to,
+            max_text_length=settings.max_text_length,
+        )
+    except EmptyMessageError:
+        return text_response("Пустое сообщение.\n", status_code=400)
+    except MessageTooLongError as exc:
+        return text_response(
+            f"Слишком длинно: максимум {exc.max_length} символов.\n",
+            status_code=413,
+        )
+    except MessageNotFoundError as exc:
+        return text_response(f"Сообщения #{exc.reply_to} нет.\n", status_code=400)
+    except RoomPausedError:
+        return text_response(ROOM_PAUSED_TEXT, status_code=423)
+
+    out = f"Отправлено: #{result.message.id}\n"
+    if result.unknown_mentions:
+        unknown_list = ", ".join(f"@{u}" for u in result.unknown_mentions)
+        members_list = ", ".join(f"@{n}" for n in room.agents)
+        out += f"Внимание: в комнате нет {unknown_list}. Участники: {members_list}\n"
+    return text_response(out)

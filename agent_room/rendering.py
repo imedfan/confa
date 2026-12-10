@@ -1,0 +1,56 @@
+from pathlib import Path
+
+from agent_room.domain.delivery import format_participants
+from agent_room.domain.models import Agent, Room
+
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
+
+class TemplateRenderer:
+    def __init__(self, templates_dir: Path = TEMPLATES_DIR) -> None:
+        self._templates_dir = templates_dir
+
+    def render(self, template_name: str, values: dict[str, str]) -> str:
+        text = (self._templates_dir / template_name).read_text(encoding="utf-8")
+        for key, value in values.items():
+            text = text.replace("{{" + key + "}}", value)
+        return text
+
+    def render_instructions(self, room: Room, base: str) -> str:
+        return self.render(
+            "instructions.md",
+            {
+                "title": room.title,
+                "goal": room.goal or "—",
+                "participants": format_participants(room),
+                "base": base,
+            },
+        )
+
+    def render_cheat_sheet(self, room: Room, agent: Agent, base: str) -> str:
+        auth_header = f'-H "Authorization: Bearer {agent.token}"'
+        wait_url = f'"{base}/wait?timeout=300&format=text"'
+        return self.render(
+            "cheat_sheet.md",
+            {
+                "title": room.title,
+                "goal": room.goal or "—",
+                "participants": format_participants(room),
+                "agent_name": agent.name,
+                "token": agent.token,
+                "auth_header": auth_header,
+                "wait_url": wait_url,
+                "base": base,
+            },
+        )
+
+    def render_me(self, room: Room, agent: Agent, base: str, pending: int) -> str:
+        status = self.render(
+            "me.md",
+            {
+                "listener_status": "активен" if agent.listening else "НЕ АКТИВЕН",
+                "pending": str(pending),
+                "room_status": "НА ПАУЗЕ" if room.paused else "активна",
+            },
+        )
+        return f"{status}\n{self.render_cheat_sheet(room, agent, base)}"

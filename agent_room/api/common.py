@@ -1,0 +1,95 @@
+import json
+from pathlib import Path
+from urllib.parse import parse_qs
+
+from fastapi import Request, Response
+
+from agent_room.domain.models import Agent, Room
+from agent_room.rendering import TemplateRenderer
+from agent_room.settings import Settings
+from agent_room.store import RoomStore
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+ROOM_NOT_FOUND_TEXT = "Комната не найдена.\n"
+
+
+def get_settings(request: Request) -> Settings:
+    settings: Settings = request.app.state.settings
+    return settings
+
+
+def get_store(request: Request) -> RoomStore:
+    store: RoomStore = request.app.state.store
+    return store
+
+
+def get_templates(request: Request) -> TemplateRenderer:
+    templates: TemplateRenderer = request.app.state.templates
+    return templates
+
+
+def public_url(request: Request, settings: Settings) -> str:
+    if settings.public_url:
+        return settings.public_url.rstrip("/")
+    host = request.headers.get("host") or f"{settings.host}:{settings.port}"
+    return f"http://{host}"
+
+
+def text_response(
+    body: str,
+    status_code: int = 200,
+    extra_headers: dict[str, str] | None = None,
+) -> Response:
+    headers = {"Cache-Control": "no-store"}
+    if extra_headers:
+        headers.update(extra_headers)
+    return Response(
+        content=body,
+        status_code=status_code,
+        media_type="text/plain; charset=utf-8",
+        headers=headers,
+    )
+
+
+def read_static_text(name: str) -> str:
+    return (STATIC_DIR / name).read_text(encoding="utf-8")
+
+
+def html_response(body: str, status_code: int = 200) -> Response:
+    return Response(
+        content=body,
+        status_code=status_code,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def json_response(obj: object, status_code: int = 200) -> Response:
+    return Response(
+        content=json.dumps(obj, ensure_ascii=False),
+        status_code=status_code,
+        media_type="application/json; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def read_body_text(request: Request) -> str:
+    raw = await request.body()
+    return raw.decode("utf-8", errors="replace").lstrip("\ufeff")
+
+
+def parse_form(text: str, content_type: str) -> dict[str, str]:
+    if "json" in content_type.lower():
+        try:
+            data = json.loads(text or "{}")
+        except ValueError:
+            return {}
+        return {k: str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    return {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
+
+
+def agent_from_request(request: Request, room: Room) -> Agent | None:
+    auth = request.headers.get("authorization") or ""
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    name = room.by_token.get(token)
+    return room.agents.get(name) if name else None

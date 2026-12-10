@@ -53,10 +53,11 @@ Claude Opus 5.5, effort xhigh.
 ## Верификатор (скилл verify-summary)
 
 ```
-claude --model haiku --effort medium --permission-mode dontAsk --settings '{"env":{"BASH_DEFAULT_TIMEOUT_MS":"600000","BASH_MAX_TIMEOUT_MS":"600000"}}' --allowedTools "Read,Bash(make test-one *)" --
+claude --model haiku --effort medium --permission-mode dontAsk --settings '{"env":{"BASH_DEFAULT_TIMEOUT_MS":"600000","BASH_MAX_TIMEOUT_MS":"600000"}}' --allowedTools "Read,Bash(make test-one *),Bash(set -o pipefail),Bash(tail -c *)" --
 ```
 
 - Команда — `make test-one T=<список>`, ровно один раз; список — изменённые и новые тестовые классы от исполнителя.
+- Скилл запускает её составной командой `set -o pipefail; make test-one … 2>&1 | tail -c 25000`. В режиме dontAsk разрешение нужно каждой её части, поэтому в allowlist есть `Bash(set -o pipefail)` и `Bash(tail -c *)`; без них Bash отклоняется и верификатор отвечает `ENV_ERROR`.
 - `make build` не запускает.
 - Ответ — `VERIFY: OK | FAIL | ENV_ERROR`; итог — последняя такая строка.
 - Вывод в файлы не сохраняет; файл `tool-results` читать можно.

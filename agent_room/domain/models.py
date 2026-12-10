@@ -1,0 +1,77 @@
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Self
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,47}$")
+MENTION_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]{1,47})", re.IGNORECASE)
+RESERVED_NAMES = frozenset({"all", "system"})
+
+
+@dataclass
+class Agent:
+    name: str
+    token: str
+    about: str
+    joined: float
+    last_seen: float
+    cursor: int = 0
+    gen: int = 0
+    listening: int = 0
+
+
+@dataclass
+class Message:
+    id: int
+    ts: float
+    author: str
+    kind: str
+    text: str
+    mentions: list[str]
+    reply_to: int | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "ts": self.ts,
+            "from": self.author,
+            "kind": self.kind,
+            "text": self.text,
+            "mentions": list(self.mentions),
+            "reply_to": self.reply_to,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> Self:
+        raw_id = data["id"]
+        raw_ts = data["ts"]
+        raw_mentions = data.get("mentions", [])
+        raw_reply_to = data.get("reply_to")
+        return cls(
+            id=int(raw_id) if isinstance(raw_id, int | float | str) else 0,
+            ts=float(raw_ts) if isinstance(raw_ts, int | float | str) else time.time(),
+            author=str(data.get("from", "")),
+            kind=str(data.get("kind", "")),
+            text=str(data.get("text", "")),
+            mentions=[str(m) for m in raw_mentions] if isinstance(raw_mentions, list) else [],
+            reply_to=int(raw_reply_to) if isinstance(raw_reply_to, int) else None,
+        )
+
+
+@dataclass
+class Room:
+    id: str
+    title: str
+    goal: str
+    budget: int
+    created: float
+    messages: list[Message] = field(default_factory=list)
+    agents: dict[str, Agent] = field(default_factory=dict)
+    by_token: dict[str, str] = field(default_factory=dict)
+    paused: bool = False
+    agent_count: int = 0
+
+
+def new_agent(name: str, token: str, about: str, ts: float | None = None) -> Agent:
+    now = ts if ts is not None else time.time()
+    return Agent(name=name, token=token, about=about, joined=now, last_seen=now)

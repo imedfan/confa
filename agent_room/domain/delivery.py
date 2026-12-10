@@ -1,0 +1,58 @@
+import time
+
+from agent_room.domain.models import MENTION_RE, Agent, Message, Room
+
+
+def extract_mentions(text: str) -> list[str]:
+    return sorted({m.lower() for m in MENTION_RE.findall(text)})
+
+
+def is_addressed(room: Room, msg: Message, agent_name: str) -> bool:
+    if msg.author == agent_name:
+        return False
+    if agent_name in msg.mentions or "all" in msg.mentions:
+        return True
+    rt = msg.reply_to
+    return bool(rt and 1 <= rt <= len(room.messages) and room.messages[rt - 1].author == agent_name)
+
+
+def pending_messages(room: Room, agent: Agent, include_all: bool = False) -> list[Message]:
+    return [
+        m
+        for m in room.messages[agent.cursor :]
+        if (include_all and m.author != agent.name) or is_addressed(room, m, agent.name)
+    ]
+
+
+def count_pending(room: Room, agent: Agent) -> int:
+    return sum(1 for m in room.messages[agent.cursor :] if is_addressed(room, m, agent.name))
+
+
+def unknown_mentions(room: Room, msg: Message) -> list[str]:
+    return [m for m in msg.mentions if m != "all" and m not in room.agents]
+
+
+def short_text(text: str, n: int = 70) -> str:
+    collapsed = " ".join(text.split())
+    return collapsed if len(collapsed) <= n else collapsed[: n - 1] + "…"
+
+
+def format_message_line(room: Room, msg: Message) -> str:
+    timestamp = time.strftime("%H:%M:%S", time.localtime(msg.ts))
+    who = "[система]" if msg.kind == "system" else f"@{msg.author}"
+    head = f"#{msg.id} {timestamp} {who}"
+    rt = msg.reply_to
+    if rt and 1 <= rt <= len(room.messages):
+        orig = room.messages[rt - 1]
+        head += f" (ответ на #{orig.id} @{orig.author}: «{short_text(orig.text)}»)"
+    body = msg.text.replace("\r", "").replace("\n", " ⏎ ")
+    return f"{head}: {body}"
+
+
+def format_participants(room: Room) -> str:
+    if not room.agents:
+        return "пока никого"
+    return "; ".join(
+        f"@{agent.name}" + (f" — {agent.about}" if agent.about else "")
+        for agent in room.agents.values()
+    )
