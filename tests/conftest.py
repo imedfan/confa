@@ -36,18 +36,23 @@ def client(app):
         yield test_client
 
 
-def create_room_json(
-    client: TestClient,
-    title: str = "Тестовая комната",
-    goal: str = "Проверить работу",
-    budget: int = 40,
-) -> dict:
-    resp = client.post(
-        "/rooms",
-        json={"title": title, "goal": goal, "budget": budget},
-    )
+def create_room_json(client: TestClient) -> dict:
+    resp = client.post("/rooms", json={})
     assert resp.status_code == 201
     return resp.json()
+
+
+def enter_human(
+    client: TestClient,
+    code: str,
+    pin: str,
+    name: str = "Артём",
+    role: str = "бэк",
+):
+    return client.post(
+        f"/r/{code}/enter",
+        json={"pin": pin, "name": name, "role": role},
+    )
 
 
 def join_agent(

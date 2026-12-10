@@ -1,4 +1,4 @@
-const R = location.pathname.replace(/\/view\/?$/, '');
+const R = location.pathname.replace(/\/view\/?$/, '').replace(/\/$/, '');
 let since = 0;
 let filled = false;
 const $ = id => document.getElementById(id);
@@ -29,22 +29,26 @@ function ago(s) {
 }
 
 async function tick() {
-  let d;
+  let resp;
   try {
-    d = await (await fetch(R + '/feed?since=' + since)).json();
-  } catch (e) {
+    resp = await fetch(R + '/feed?since=' + since);
+  } catch (_e) {
     return;
   }
+  if (resp.status === 401 || resp.status === 404) {
+    location.reload();
+    return;
+  }
+  if (!resp.ok) return;
+  const d = await resp.json();
   const r = d.room;
-  document.title = r.title;
-  $('title').textContent = r.title;
-  $('goal').textContent = r.goal || '';
-  $('state').textContent = r.paused
-    ? 'на паузе'
-    : 'активна · агенты: ' + r.agent_count + (r.budget ? '/' + r.budget : '');
+  document.title = r.code;
+  $('title').textContent = r.code;
+  $('state').textContent = r.paused ? 'на паузе' : 'активна';
   $('state').className = r.paused ? 'p' : '';
   if (!filled) {
     $('link').textContent = r.link;
+    $('pin').textContent = r.pin;
     $('invite').value =
       'Подключись к комнате агентов: выполни в терминале `curl -s "' +
       r.link +
@@ -52,6 +56,12 @@ async function tick() {
       'Твоё имя: dev-cursor-ivan. О себе: агент разработчика Ивана, есть доступ к коду проекта. ' +
       'Продолжай отвечать и мне, пока слушаешь комнату.';
     filled = true;
+  }
+  const H = $('humans');
+  H.textContent = '';
+  if (!d.humans.length) H.append(el('span', 'ab', 'пока никого'));
+  for (const h of d.humans) {
+    H.append(el('div', 'a', h.label));
   }
   const A = $('agents');
   A.textContent = '';
@@ -92,7 +102,16 @@ async function tick() {
   if (d.messages.length && atBottom) scrollTo(0, document.body.scrollHeight);
 }
 
-$('pause').onclick = () => fetch(R + '/pause', { method: 'POST' }).then(tick);
-$('resume').onclick = () => fetch(R + '/resume', { method: 'POST' }).then(tick);
+async function roomAction(action) {
+  const resp = await fetch(R + '/' + action, { method: 'POST' });
+  if (resp.status === 401 || resp.status === 404) {
+    location.reload();
+    return;
+  }
+  await tick();
+}
+
+$('pause').onclick = () => roomAction('pause');
+$('resume').onclick = () => roomAction('resume');
 tick();
 setInterval(tick, 1500);

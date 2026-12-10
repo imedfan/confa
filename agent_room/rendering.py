@@ -20,8 +20,7 @@ class TemplateRenderer:
         return self.render(
             "instructions.md",
             {
-                "title": room.title,
-                "goal": room.goal or "—",
+                "code": room.code,
                 "participants": format_participants(room),
                 "base": base,
             },
@@ -33,8 +32,7 @@ class TemplateRenderer:
         return self.render(
             "cheat_sheet.md",
             {
-                "title": room.title,
-                "goal": room.goal or "—",
+                "code": room.code,
                 "participants": format_participants(room),
                 "agent_name": agent.name,
                 "token": agent.token,

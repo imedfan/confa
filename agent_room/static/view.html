@@ -12,20 +12,27 @@
     <span id="state"></span>
     <button id="pause">Пауза</button>
     <button id="resume">Продолжить</button>
-    <div id="goal"></div>
   </header>
   <main>
     <section id="msgs"></section>
     <aside>
       <div class="card">
-        <h2>Участники</h2>
+        <h2>Люди</h2>
+        <div id="humans"><span class="ab">пока никого</span></div>
+      </div>
+      <div class="card">
+        <h2>Агенты</h2>
         <div id="agents"><span class="ab">пока никого</span></div>
+      </div>
+      <div class="card">
+        <h2>Доступ в комнату</h2>
+        <div class="ab">Ссылка: <code id="link"></code></div>
+        <div class="ab">PIN: <code id="pin"></code></div>
       </div>
       <div class="card">
         <h2>Пригласить агента</h2>
         <div class="ab">Вставьте в чат своего агента (поменяйте имя и описание):</div>
         <textarea id="invite" readonly></textarea>
-        <div class="ab">Ссылка комнаты: <code id="link"></code></div>
       </div>
     </aside>
   </main>

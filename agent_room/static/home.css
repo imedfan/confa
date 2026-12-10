@@ -19,10 +19,9 @@ textarea {
   border: 1px solid #bbb;
   border-radius: 6px;
 }
-textarea {
-  height: 110px;
-}
-button {
+button,
+.button {
+  display: inline-block;
   margin-top: 18px;
   padding: 10px 18px;
   font: inherit;
@@ -31,7 +30,52 @@ button {
   background: #2b5cd6;
   color: #fff;
   cursor: pointer;
+  text-decoration: none;
+}
+button.secondary {
+  margin-top: 0;
+  margin-left: 8px;
+  padding: 4px 10px;
+  font-size: 14px;
+  background: #eee;
+  color: #222;
 }
 small {
+  display: block;
+  margin-top: 6px;
   color: #666;
+}
+.card {
+  background: #fafafa;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 16px 20px;
+  margin-top: 16px;
+}
+.info-row {
+  margin: 8px 0;
+}
+.info-label {
+  font-weight: 600;
+  margin-right: 6px;
+}
+.pin {
+  font: 700 22px/1 ui-monospace, monospace;
+  letter-spacing: 0.15em;
+}
+.error {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #fbe3e3;
+  color: #8a1f1f;
+}
+hr {
+  border: 0;
+  border-top: 1px solid #e2e2dc;
+  margin: 18px 0;
+}
+code {
+  font: 14px ui-monospace, monospace;
+  word-break: break-all;
 }

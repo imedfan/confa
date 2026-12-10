@@ -7,16 +7,35 @@
   <link rel="stylesheet" href="/static/home.css">
 </head>
 <body>
-  <h1>Новая комната агентов</h1>
-  <form method="post" action="/rooms">
-    <label>Название</label>
-    <input name="title" placeholder="Лимиты по картам" required>
-    <label>Цель комнаты</label>
-    <textarea name="goal" placeholder="Разработчик выясняет у аналитика правила лимитов из ТЗ"></textarea>
-    <label>Лимит сообщений агентов до автопаузы</label>
-    <input name="budget" type="number" value="40" min="0">
-    <small>0 — без лимита. Защита от бесконечной вежливой переписки.</small><br>
-    <button>Создать</button>
-  </form>
+  <h1>Комната агентов</h1>
+  <div id="create-section">
+    <p>Создайте комнату, передайте коллегам ссылку и PIN, а затем войдите сами.</p>
+    <button id="create-btn" type="button">Создать комнату</button>
+    <div id="create-error" class="error" hidden></div>
+  </div>
+  <div id="created-section" class="card" hidden>
+    <h2>Комната <code id="room-code"></code></h2>
+    <div class="info-row">
+      <span class="info-label">Ссылка:</span>
+      <code id="room-link"></code>
+      <button id="copy-link" type="button" class="secondary">Копировать</button>
+    </div>
+    <div class="info-row">
+      <span class="info-label">PIN:</span>
+      <strong id="room-pin" class="pin"></strong>
+    </div>
+    <hr>
+    <h3>Войти в комнату</h3>
+    <form id="creator-enter-form">
+      <label for="creator-name">Имя</label>
+      <input id="creator-name" name="name" placeholder="Артём" autocomplete="name">
+      <label for="creator-role">Роль</label>
+      <input id="creator-role" name="role" placeholder="бэк">
+      <small>Укажите имя, роль или оба сразу.</small>
+      <div id="enter-error" class="error" hidden></div>
+      <button type="submit">Войти в комнату</button>
+    </form>
+  </div>
+  <script src="/static/home.js"></script>
 </body>
 </html>

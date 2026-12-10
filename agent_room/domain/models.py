@@ -9,6 +9,20 @@ RESERVED_NAMES = frozenset({"all", "system"})
 
 
 @dataclass
+class Human:
+    session_id: str
+    name: str
+    role: str
+    joined: float
+
+    @property
+    def label(self) -> str:
+        if self.name and self.role:
+            return f"{self.name} ({self.role})"
+        return self.name or self.role
+
+
+@dataclass
 class Agent:
     name: str
     token: str
@@ -60,16 +74,16 @@ class Message:
 
 @dataclass
 class Room:
-    id: str
-    title: str
-    goal: str
-    budget: int
+    code: str
+    pin: str
     created: float
     messages: list[Message] = field(default_factory=list)
+    humans: dict[str, Human] = field(default_factory=dict)
     agents: dict[str, Agent] = field(default_factory=dict)
     by_token: dict[str, str] = field(default_factory=dict)
     paused: bool = False
-    agent_count: int = 0
+    failed_pin_attempts: int = 0
+    pin_locked_until: float = 0.0
 
 
 def new_agent(name: str, token: str, about: str, ts: float | None = None) -> Agent:

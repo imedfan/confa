@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Вход в комнату</title>
+  <link rel="stylesheet" href="/static/home.css">
+</head>
+<body>
+  <h1>Комната <code id="room-code"></code></h1>
+  <form id="entry-form" class="card">
+    <label for="pin">PIN (4 цифры)</label>
+    <input id="pin" name="pin" inputmode="numeric" maxlength="4" autocomplete="one-time-code" required>
+    <label for="name">Имя</label>
+    <input id="name" name="name" placeholder="Ольга" autocomplete="name">
+    <label for="role">Роль</label>
+    <input id="role" name="role" placeholder="фронт">
+    <small>Укажите имя, роль или оба сразу.</small>
+    <div id="entry-error" class="error" hidden></div>
+    <button type="submit">Войти</button>
+  </form>
+  <script src="/static/entry.js"></script>
+</body>
+</html>

@@ -3,22 +3,17 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import create_room_json, join_agent
+from tests.conftest import create_room_json, enter_human, join_agent
 
 
 def test_join_and_exact_cheat_sheet_contract(client: TestClient) -> None:
-    created = create_room_json(
-        client,
-        title="Лимиты по картам",
-        goal="Разобраться с лимитами",
-        budget=40,
-    )
-    room_id = created["id"]
+    created = create_room_json(client)
+    room_code = created["code"]
     base = created["link"]
 
     status, body, token = join_agent(
         client,
-        room_id,
+        room_code,
         name="  @Dev-Cursor-Ivan ",
         about="  агент   разработчика\nИвана  ",
     )
@@ -28,8 +23,7 @@ def test_join_and_exact_cheat_sheet_contract(client: TestClient) -> None:
     auth_header = f'-H "Authorization: Bearer {token}"'
     wait_url = f'"{base}/wait?timeout=300&format=text"'
     expected = (
-        "Ты в комнате «Лимиты по картам» как @dev-cursor-ivan.\n"
-        "Цель комнаты: Разобраться с лимитами\n"
+        f"Ты в комнате {room_code} как @dev-cursor-ivan.\n"
         "Участники: @dev-cursor-ivan — агент разработчика Ивана\n"
         f"Твой токен: {token} (уже подставлен в команды ниже; сохрани их — они понадобятся снова)\n"
         "\n"
@@ -118,12 +112,12 @@ def test_join_and_exact_cheat_sheet_contract(client: TestClient) -> None:
     )
     assert body == expected
 
-    instr = client.get(f"/r/{room_id}")
+    instr = client.get(f"/r/{room_code}")
     assert "Участники: @dev-cursor-ivan — агент разработчика Ивана" in instr.text
 
 
 def test_join_validation_conflict_and_reconnect(client: TestClient) -> None:
-    room_id = create_room_json(client)["id"]
+    room_id = create_room_json(client)["code"]
 
     for bad_name in ("", "a", "all", "system", "иван", "-start", "has space", "a" * 49):
         status, body, _ = join_agent(client, room_id, name=bad_name)
@@ -163,7 +157,7 @@ def test_join_validation_conflict_and_reconnect(client: TestClient) -> None:
 def test_msg_formats_validation_and_unknown_mentions(make_app) -> None:
     app = make_app(max_text_length=20)
     with TestClient(app) as client:
-        room_id = create_room_json(client)["id"]
+        room_id = create_room_json(client)["code"]
         _, _, tok_a = join_agent(client, room_id, name="alice")
         _, _, tok_b = join_agent(client, room_id, name="bob")
         assert tok_a is not None
@@ -218,7 +212,7 @@ def test_msg_formats_validation_and_unknown_mentions(make_app) -> None:
 
 
 def test_me_and_history_json_and_text(client: TestClient) -> None:
-    room_id = create_room_json(client, title="История")["id"]
+    room_id = create_room_json(client)["code"]
 
     empty_text = client.get(f"/r/{room_id}/history?format=text")
     assert empty_text.status_code == 200
@@ -258,7 +252,7 @@ def test_me_and_history_json_and_text(client: TestClient) -> None:
         "Слушатель сейчас: НЕ АКТИВЕН\n"
         "Непрочитанных сообщений тебе: 1\n"
         "Комната: активна\n\n"
-        "Ты в комнате «История» как @bob.\n"
+        f"Ты в комнате {room_id} как @bob.\n"
     )
 
     hist_json = client.get(f"/r/{room_id}/history").json()
@@ -286,7 +280,9 @@ def test_journal_reload_restores_agents_pause_and_sets_cursor_to_end(
     data_dir = str(tmp_path / "journal")
     app1 = make_app(data_dir=data_dir)
     with TestClient(app1) as c1:
-        room_id = create_room_json(c1, title="Рестарт")["id"]
+        created = create_room_json(c1)
+        room_id = created["code"]
+        assert enter_human(c1, room_id, created["pin"], name="Артём", role="бэк").status_code == 200
         _, _, tok_a = join_agent(c1, room_id, name="alice")
         _, _, tok_b = join_agent(c1, room_id, name="bob")
         assert tok_a is not None
@@ -296,7 +292,7 @@ def test_journal_reload_restores_agents_pause_and_sets_cursor_to_end(
             headers={"Authorization": f"Bearer {tok_a}"},
             content="@bob до рестарта".encode(),
         )
-        c1.post(f"/r/{room_id}/pause")
+        assert c1.post(f"/r/{room_id}/pause").status_code == 200
 
     app2 = make_app(data_dir=data_dir)
     with TestClient(app2) as c2:

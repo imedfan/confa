@@ -4,13 +4,14 @@ from urllib.parse import parse_qs
 
 from fastapi import Request, Response
 
-from agent_room.domain.models import Agent, Room
+from agent_room.domain.models import Agent, Human, Room
 from agent_room.rendering import TemplateRenderer
 from agent_room.settings import Settings
 from agent_room.store import RoomStore
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 ROOM_NOT_FOUND_TEXT = "Комната не найдена.\n"
+SESSION_COOKIE_NAME = "room_session"
 
 
 def get_settings(request: Request) -> Settings:
@@ -64,12 +65,19 @@ def html_response(body: str, status_code: int = 200) -> Response:
     )
 
 
-def json_response(obj: object, status_code: int = 200) -> Response:
+def json_response(
+    obj: object,
+    status_code: int = 200,
+    extra_headers: dict[str, str] | None = None,
+) -> Response:
+    headers = {"Cache-Control": "no-store"}
+    if extra_headers:
+        headers.update(extra_headers)
     return Response(
         content=json.dumps(obj, ensure_ascii=False),
         status_code=status_code,
         media_type="application/json; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+        headers=headers,
     )
 
 
@@ -84,7 +92,9 @@ def parse_form(text: str, content_type: str) -> dict[str, str]:
             data = json.loads(text or "{}")
         except ValueError:
             return {}
-        return {k: str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        return {k: "" if v is None else str(v) for k, v in data.items()}
     return {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
 
 
@@ -93,3 +103,10 @@ def agent_from_request(request: Request, room: Room) -> Agent | None:
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     name = room.by_token.get(token)
     return room.agents.get(name) if name else None
+
+
+def human_from_request(request: Request, room: Room) -> Human | None:
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if not session_id:
+        return None
+    return room.humans.get(session_id)

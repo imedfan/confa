@@ -13,21 +13,27 @@ async def _async_setup_room(
     client: httpx.AsyncClient,
     *names: str,
 ) -> tuple[str, dict[str, str]]:
-    room_resp = await client.post("/rooms", json={"title": "Ожидание", "budget": 40})
+    room_resp = await client.post("/rooms", json={})
     assert room_resp.status_code == 201
-    room_id = room_resp.json()["id"]
+    created = room_resp.json()
+    room_code = created["code"]
+    enter_resp = await client.post(
+        f"/r/{room_code}/enter",
+        json={"pin": created["pin"], "name": "Артём", "role": "бэк"},
+    )
+    assert enter_resp.status_code == 200
     tokens: dict[str, str] = {}
     for name in names:
-        join_resp = await client.post(f"/r/{room_id}/join", data={"name": name})
+        join_resp = await client.post(f"/r/{room_code}/join", data={"name": name})
         assert join_resp.status_code == 200
         match = TOKEN_RE.search(join_resp.text)
         assert match is not None
         tokens[name] = match.group(1)
-    return room_id, tokens
+    return room_code, tokens
 
 
 def test_wait_auth_validation_and_empty_timeout(client: TestClient) -> None:
-    room_id = create_room_json(client)["id"]
+    room_id = create_room_json(client)["code"]
     _, _, tok_a = join_agent(client, room_id, name="alice")
     assert tok_a is not None
     headers = {"Authorization": f"Bearer {tok_a}"}
@@ -62,7 +68,7 @@ def test_wait_auth_validation_and_empty_timeout(client: TestClient) -> None:
 def test_wait_addressing_mentions_all_reply_to_and_no_self_delivery(
     client: TestClient,
 ) -> None:
-    room_id = create_room_json(client)["id"]
+    room_id = create_room_json(client)["code"]
     _, _, tok_a = join_agent(client, room_id, name="alice")
     _, _, tok_b = join_agent(client, room_id, name="bob")
     _, _, tok_c = join_agent(client, room_id, name="charlie")

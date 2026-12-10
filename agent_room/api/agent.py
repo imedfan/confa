@@ -38,22 +38,10 @@ ROOM_PAUSED_TEXT = "Комната на паузе: не пиши сюда, ск
 SUPERSEDED_TEXT = "Запущен другой слушатель этого агента; этот остановлен.\n"
 
 
-@router.get("/r/{room_id}")
-async def room_instructions(room_id: str, request: Request) -> Response:
+@router.post("/r/{room_code}/join")
+async def join_room(room_code: str, request: Request) -> Response:
     store = get_store(request)
-    room = store.get(room_id)
-    if room is None:
-        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
-    settings = get_settings(request)
-    templates = get_templates(request)
-    base = f"{public_url(request, settings)}/r/{room.id}"
-    return text_response(templates.render_instructions(room, base))
-
-
-@router.post("/r/{room_id}/join")
-async def join_room(room_id: str, request: Request) -> Response:
-    store = get_store(request)
-    room = store.get(room_id)
+    room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
     settings = get_settings(request)
@@ -76,14 +64,14 @@ async def join_room(room_id: str, request: Request) -> Response:
             f"Имя @{exc.name} уже занято. Возьми другое, например @{exc.name}-2.\n",
             status_code=409,
         )
-    base = f"{public_url(request, settings)}/r/{room.id}"
+    base = f"{public_url(request, settings)}/r/{room.code}"
     return text_response(templates.render_cheat_sheet(room, result.agent, base))
 
 
-@router.get("/r/{room_id}/history")
-async def room_history(room_id: str, request: Request) -> Response:
+@router.get("/r/{room_code}/history")
+async def room_history(room_code: str, request: Request) -> Response:
     store = get_store(request)
-    room = store.get(room_id)
+    room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
     if request.query_params.get("format") == "text":
@@ -94,10 +82,10 @@ async def room_history(room_id: str, request: Request) -> Response:
     return json_response({"messages": [msg.to_dict() for msg in room.messages]})
 
 
-@router.get("/r/{room_id}/me")
-async def agent_me(room_id: str, request: Request) -> Response:
+@router.get("/r/{room_code}/me")
+async def agent_me(room_code: str, request: Request) -> Response:
     store = get_store(request)
-    room = store.get(room_id)
+    room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
     agent = agent_from_request(request, room)
@@ -105,15 +93,15 @@ async def agent_me(room_id: str, request: Request) -> Response:
         return text_response(AUTH_REQUIRED_GET, status_code=401)
     settings = get_settings(request)
     templates = get_templates(request)
-    base = f"{public_url(request, settings)}/r/{room.id}"
+    base = f"{public_url(request, settings)}/r/{room.code}"
     pending = count_pending(room, agent)
     return text_response(templates.render_me(room, agent, base, pending))
 
 
-@router.get("/r/{room_id}/wait")
-async def wait_room(room_id: str, request: Request) -> Response:
+@router.get("/r/{room_code}/wait")
+async def wait_room(room_code: str, request: Request) -> Response:
     store = get_store(request)
-    room = store.get(room_id)
+    room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
     agent = agent_from_request(request, room)
@@ -137,7 +125,7 @@ async def wait_room(room_id: str, request: Request) -> Response:
     except ClientDisconnect:
         return Response(status_code=204)
 
-    events = store.events(room.id)
+    events = store.events(room.code)
     poll_interval = settings.disconnect_poll_interval
 
     agent.gen += 1
@@ -212,10 +200,10 @@ async def wait_room(room_id: str, request: Request) -> Response:
     return json_response({"messages": [msg.to_dict() for msg in batch]})
 
 
-@router.post("/r/{room_id}/msg")
-async def post_msg(room_id: str, request: Request) -> Response:
+@router.post("/r/{room_code}/msg")
+async def post_msg(room_code: str, request: Request) -> Response:
     store = get_store(request)
-    room = store.get(room_id)
+    room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
     agent = agent_from_request(request, room)

@@ -3,7 +3,15 @@ import time
 from dataclasses import dataclass
 
 from agent_room.domain.delivery import extract_mentions, unknown_mentions
-from agent_room.domain.models import NAME_RE, RESERVED_NAMES, Agent, Message, Room, new_agent
+from agent_room.domain.models import (
+    NAME_RE,
+    RESERVED_NAMES,
+    Agent,
+    Human,
+    Message,
+    Room,
+    new_agent,
+)
 
 
 class DomainError(Exception):
@@ -40,6 +48,26 @@ class RoomPausedError(DomainError):
     pass
 
 
+class InvalidPinError(DomainError):
+    pass
+
+
+class PinLockedError(DomainError):
+    def __init__(self, retry_after: float) -> None:
+        super().__init__(str(retry_after))
+        self.retry_after = retry_after
+
+
+class EmptyHumanIdentityError(DomainError):
+    pass
+
+
+@dataclass(frozen=True)
+class EnterHumanResult:
+    human: Human
+    system_message: Message
+
+
 @dataclass(frozen=True)
 class JoinResult:
     agent: Agent
@@ -51,8 +79,6 @@ class JoinResult:
 class PostMessageResult:
     message: Message
     unknown_mentions: list[str]
-    auto_paused: bool
-    auto_pause_message: Message | None
 
 
 @dataclass(frozen=True)
@@ -87,6 +113,55 @@ def append_message(
     )
     room.messages.append(msg)
     return msg
+
+
+def enter_human(
+    room: Room,
+    raw_pin: str,
+    raw_name: str,
+    raw_role: str,
+    max_name_length: int,
+    max_role_length: int,
+    pin_max_attempts: int,
+    pin_lockout_seconds: float,
+    now_monotonic: float | None = None,
+    ts: float | None = None,
+) -> EnterHumanResult:
+    mono = now_monotonic if now_monotonic is not None else time.monotonic()
+    if mono < room.pin_locked_until:
+        raise PinLockedError(room.pin_locked_until - mono)
+
+    pin = raw_pin.strip()
+    if not secrets.compare_digest(pin, room.pin):
+        room.failed_pin_attempts += 1
+        if pin_max_attempts > 0 and room.failed_pin_attempts >= pin_max_attempts:
+            room.pin_locked_until = mono + pin_lockout_seconds
+            room.failed_pin_attempts = 0
+        raise InvalidPinError
+
+    name = " ".join(raw_name.split())[:max_name_length]
+    role = " ".join(raw_role.split())[:max_role_length]
+    if not name and not role:
+        raise EmptyHumanIdentityError
+
+    room.failed_pin_attempts = 0
+    now = ts if ts is not None else time.time()
+    human = Human(
+        session_id=secrets.token_urlsafe(24),
+        name=name,
+        role=role,
+        joined=now,
+    )
+    room.humans[human.session_id] = human
+    sys_msg = append_message(
+        room,
+        "system",
+        "system",
+        f"{human.label} вошёл",
+        mentions=[],
+        ts=now,
+    )
+    return EnterHumanResult(human=human, system_message=sys_msg)
 
 
 def join_agent(
@@ -151,31 +226,8 @@ def post_agent_message(
     now = ts if ts is not None else time.time()
     agent.last_seen = now
     msg = append_message(room, agent.name, "agent", text, reply_to=reply_to, ts=now)
-    room.agent_count += 1
     unknown = unknown_mentions(room, msg)
-
-    auto_paused = False
-    auto_pause_msg: Message | None = None
-    if room.budget and room.agent_count >= room.budget:
-        room.paused = True
-        auto_paused = True
-        auto_pause_msg = append_message(
-            room,
-            "system",
-            "system",
-            f"Комната на паузе: агенты написали {room.agent_count} сообщений "
-            f"подряд (лимит {room.budget}). Не пишите сюда и сообщите "
-            f"своим людям. Продолжить может человек на странице комнаты.",
-            mentions=["all"],
-            ts=now,
-        )
-
-    return PostMessageResult(
-        message=msg,
-        unknown_mentions=unknown,
-        auto_paused=auto_paused,
-        auto_pause_message=auto_pause_msg,
-    )
+    return PostMessageResult(message=msg, unknown_mentions=unknown)
 
 
 def set_paused(room: Room, paused: bool, ts: float | None = None) -> PauseResult:
@@ -189,17 +241,17 @@ def set_paused(room: Room, paused: bool, ts: float | None = None) -> PauseResult
             room,
             "system",
             "system",
-            "Человек поставил комнату на паузу. Не пишите сюда, пока не продолжат.",
+            "Комната на паузе: не пишите сюда, пока не продолжат",
             mentions=["all"],
             ts=now,
         )
     else:
-        room.agent_count = 0
         sys_msg = append_message(
             room,
             "system",
             "system",
-            "Комната снова активна, можно продолжать.",
+            "Комната снова активна. Сам разговор не возобновляй: "
+            "жди задания от своего человека или вопроса к тебе",
             mentions=["all"],
             ts=now,
         )

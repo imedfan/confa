@@ -40,12 +40,6 @@ header button {
   background: #fff;
   cursor: pointer;
 }
-#goal {
-  color: #555;
-  font-size: 14px;
-  margin-top: 4px;
-  white-space: pre-wrap;
-}
 main {
   display: flex;
   gap: 16px;

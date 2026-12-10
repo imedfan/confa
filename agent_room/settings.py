@@ -7,11 +7,12 @@ class Settings:
     port: int = 8787
     public_url: str = ""
     data_dir: str = "room-data"
-    default_budget: int = 40
     max_text_length: int = 8000
-    max_title_length: int = 120
-    max_goal_length: int = 2000
     max_about_length: int = 300
+    max_human_name_length: int = 60
+    max_human_role_length: int = 60
+    pin_max_attempts: int = 5
+    pin_lockout_seconds: float = 60.0
     default_wait_timeout: float = 30.0
     max_wait_timeout: float = 600.0
     default_settle: float = 2.0
