@@ -4,8 +4,10 @@ from dataclasses import dataclass
 
 from agent_room.domain.delivery import busy_recipients, extract_mentions, unknown_mentions
 from agent_room.domain.models import (
+    AGENT_NAME_CHARS_RE,
     ANIMAL_NAMES,
-    NAME_RE,
+    DEFAULT_MAX_AGENT_NAME_LENGTH,
+    DEFAULT_MIN_AGENT_NAME_LENGTH,
     RESERVED_NAMES,
     REVOKED_AGENT_DISCONNECTED,
     REVOKED_AGENT_LEFT,
@@ -25,7 +27,14 @@ class DomainError(Exception):
 
 
 class InvalidNameError(DomainError):
-    pass
+    def __init__(
+        self,
+        min_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+        max_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
+    ) -> None:
+        super().__init__(f"{min_length}-{max_length}")
+        self.min_length = min_length
+        self.max_length = max_length
 
 
 class NameTakenError(DomainError):
@@ -159,10 +168,19 @@ def normalize_agent_name(raw_name: str) -> str:
     return raw_name.strip().lstrip("@").lower()
 
 
-def validate_agent_name(raw_name: str) -> str:
+def validate_agent_name(
+    raw_name: str,
+    *,
+    min_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
+) -> str:
     name = normalize_agent_name(raw_name)
-    if not NAME_RE.match(name) or name in RESERVED_NAMES:
-        raise InvalidNameError
+    if (
+        not (min_length <= len(name) <= max_length)
+        or not AGENT_NAME_CHARS_RE.match(name)
+        or name in RESERVED_NAMES
+    ):
+        raise InvalidNameError(min_length, max_length)
     return name
 
 
@@ -206,8 +224,18 @@ def append_message(
     mentions: list[str] | None = None,
     ts: float | None = None,
     author_human: str = "",
+    min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
 ) -> Message:
-    resolved_mentions = extract_mentions(text) if mentions is None else list(mentions)
+    resolved_mentions = (
+        extract_mentions(
+            text,
+            min_name_length=min_name_length,
+            max_name_length=max_name_length,
+        )
+        if mentions is None
+        else list(mentions)
+    )
     msg = Message(
         id=len(room.messages) + 1,
         ts=ts if ts is not None else time.time(),
@@ -239,7 +267,7 @@ def enter_human(
         raise PinLockedError(room.pin_locked_until - mono)
 
     pin = raw_pin.strip()
-    if not secrets.compare_digest(pin, room.pin):
+    if not (pin.isascii() and secrets.compare_digest(pin, room.pin)):
         room.failed_pin_attempts += 1
         if pin_max_attempts > 0 and room.failed_pin_attempts >= pin_max_attempts:
             room.pin_locked_until = mono + pin_lockout_seconds
@@ -276,13 +304,19 @@ def create_invitation(
     human: Human,
     raw_name: str = "",
     ts: float | None = None,
+    min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
 ) -> Invitation:
     existing_agent = agent_of_human(room, human.session_id)
     if existing_agent is not None:
         raise HumanAlreadyHasAgentError(existing_agent.name)
 
     if raw_name.strip():
-        suggested_name = validate_agent_name(raw_name)
+        suggested_name = validate_agent_name(
+            raw_name,
+            min_length=min_name_length,
+            max_length=max_name_length,
+        )
         if suggested_name in room.agents or suggested_name in room.used_agent_names:
             raise NameTakenError(suggested_name)
     else:
@@ -323,6 +357,8 @@ def join_by_invitation(
     raw_name: str = "",
     current_agent: Agent | None = None,
     ts: float | None = None,
+    min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
 ) -> JoinResult:
     inv = room.invitations.get(invite_code)
     if inv is None:
@@ -348,7 +384,15 @@ def join_by_invitation(
     if existing_agent is not None:
         raise HumanAlreadyHasAgentError(existing_agent.name)
 
-    name = validate_agent_name(raw_name) if raw_name.strip() else inv.suggested_name
+    name = (
+        validate_agent_name(
+            raw_name,
+            min_length=min_name_length,
+            max_length=max_name_length,
+        )
+        if raw_name.strip()
+        else inv.suggested_name
+    )
     if name in room.agents or name in room.used_agent_names:
         raise NameTakenError(name)
 
@@ -393,6 +437,8 @@ def post_agent_message(
     raw_reply_to: object,
     max_text_length: int,
     ts: float | None = None,
+    min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
 ) -> PostMessageResult:
     text = raw_text.strip()
     if not text:
@@ -416,6 +462,8 @@ def post_agent_message(
         reply_to=reply_to,
         ts=now,
         author_human=agent.human_label,
+        min_name_length=min_name_length,
+        max_name_length=max_name_length,
     )
     unknown = unknown_mentions(room, msg)
     busy = busy_recipients(room, msg)

@@ -1,10 +1,29 @@
 import time
 
-from agent_room.domain.models import MENTION_RE, STATUS_BUSY, Agent, Message, Room
+from agent_room.domain.models import (
+    DEFAULT_MAX_AGENT_NAME_LENGTH,
+    DEFAULT_MIN_AGENT_NAME_LENGTH,
+    MENTION_TOKEN_RE,
+    STATUS_BUSY,
+    Agent,
+    Message,
+    Room,
+)
 
 
-def extract_mentions(text: str) -> list[str]:
-    return sorted({m.lower() for m in MENTION_RE.findall(text)})
+def extract_mentions(
+    text: str,
+    *,
+    min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
+) -> list[str]:
+    return sorted(
+        {
+            m.lower()
+            for m in MENTION_TOKEN_RE.findall(text)
+            if m.lower() == "all" or min_name_length <= len(m) <= max_name_length
+        }
+    )
 
 
 def is_addressed(room: Room, msg: Message, agent_name: str) -> bool:

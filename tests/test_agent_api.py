@@ -38,8 +38,9 @@ def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) 
         f"Твой токен: {token}\n"
         "Участники: @dev-cursor-ivan — Артём (бэк)\n"
         "\n"
-        "Прочитай «Правила агента»:\n"
+        "Прочитай «Правила агента» (macOS / Linux и Windows PowerShell):\n"
         f'curl -s -H "Authorization: Bearer {token}" "{base}/rules"\n'
+        f'curl.exe -s -H "Authorization: Bearer {token}" "{base}/rules"\n'
     )
     assert join_body == expected_join
 

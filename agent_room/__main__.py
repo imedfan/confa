@@ -1,10 +1,61 @@
 import argparse
+import copy
+import logging
+import re
 from collections.abc import Sequence
+from typing import Any
 
 import uvicorn
+from uvicorn.config import LOGGING_CONFIG
 
 from agent_room.app import create_app
 from agent_room.settings import Settings
+
+_WS_QUOTED_PATH_RE = re.compile(r'("WebSocket [^"?\s]+)\?[^"]*"')
+
+
+def _strip_query_from_value(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    cleaned = _WS_QUOTED_PATH_RE.sub(r'\1"', value)
+    if cleaned.startswith("/") and "?" in cleaned:
+        return cleaned.split("?", 1)[0]
+    return cleaned
+
+
+class StripWebSocketQueryFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str) and "WebSocket" in record.msg:
+            record.msg = _WS_QUOTED_PATH_RE.sub(r'\1"', record.msg)
+            if isinstance(record.args, tuple):
+                record.args = tuple(_strip_query_from_value(arg) for arg in record.args)
+            elif isinstance(record.args, dict):
+                record.args = {
+                    key: _strip_query_from_value(val) for key, val in record.args.items()
+                }
+        return True
+
+
+def build_log_config() -> dict[str, Any]:
+    config: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
+    filters = config.setdefault("filters", {})
+    filters["strip_ws_query"] = {"()": "agent_room.__main__.StripWebSocketQueryFilter"}
+
+    default_handler = config.get("handlers", {}).get("default")
+    if isinstance(default_handler, dict):
+        handler_filters = list(default_handler.get("filters", []))
+        if "strip_ws_query" not in handler_filters:
+            handler_filters.append("strip_ws_query")
+        default_handler["filters"] = handler_filters
+
+    error_logger = config.get("loggers", {}).get("uvicorn.error")
+    if isinstance(error_logger, dict):
+        logger_filters = list(error_logger.get("filters", []))
+        if "strip_ws_query" not in logger_filters:
+            logger_filters.append("strip_ws_query")
+        error_logger["filters"] = logger_filters
+
+    return config
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -51,6 +102,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         port=settings.port,
         workers=1,
         access_log=False,
+        log_config=build_log_config(),
         ws_ping_interval=settings.ws_ping_interval,
         ws_ping_timeout=settings.ws_ping_timeout,
     )

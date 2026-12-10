@@ -317,38 +317,41 @@ def test_socket_closed_beyond_timeout_triggers_leave_while_reconnect_cancels_it(
         # Flush join messages for @fox
         assert client.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_fox).status_code == 200
 
-        # 1) Olga connects, disconnects, and reconnects before threshold -> nothing changes
-        with client.websocket_connect(f"/r/{code}/ws", headers=olga_hdr) as ws1:
-            assert ws1.receive_json()["type"] == "snapshot"
-        time.sleep(0.07)
-        with client.websocket_connect(f"/r/{code}/ws", headers=olga_hdr) as ws2:
-            assert ws2.receive_json()["type"] == "snapshot"
-            time.sleep(0.22)
-            # Still present past original disconnect + threshold
-            assert client.get(f"/r/{code}/feed", headers=olga_hdr).status_code == 200
-            assert client.get(f"/r/{code}/me", headers=auth_owl).status_code == 200
-            assert client.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_fox).json() == {
-                "messages": []
-            }
+        with client.websocket_connect(f"/r/{code}/ws", headers=artem_hdr) as ws_artem:
+            assert ws_artem.receive_json()["type"] == "snapshot"
 
-        # 2) After ws2 closes without reconnect past threshold -> Olga & @owl leave
-        time.sleep(0.26)
+            # 1) Olga connects, disconnects, and reconnects before threshold -> nothing changes
+            with client.websocket_connect(f"/r/{code}/ws", headers=olga_hdr) as ws1:
+                assert ws1.receive_json()["type"] == "snapshot"
+            time.sleep(0.07)
+            with client.websocket_connect(f"/r/{code}/ws", headers=olga_hdr) as ws2:
+                assert ws2.receive_json()["type"] == "snapshot"
+                time.sleep(0.22)
+                # Still present past original disconnect + threshold
+                assert client.get(f"/r/{code}/feed", headers=olga_hdr).status_code == 200
+                assert client.get(f"/r/{code}/me", headers=auth_owl).status_code == 200
+                assert client.get(
+                    f"/r/{code}/wait?timeout=0&settle=0", headers=auth_fox
+                ).json() == {"messages": []}
 
-        assert client.get(f"/r/{code}/feed", headers=olga_hdr).status_code == 401
-        owl_me = client.get(f"/r/{code}/me", headers=auth_owl)
-        assert owl_me.status_code == 410
-        assert "твой человек вышел" in owl_me.text.lower()
+            # 2) After ws2 closes without reconnect past threshold -> Olga & @owl leave
+            time.sleep(0.26)
 
-        fox_msgs = client.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_fox).json()[
-            "messages"
-        ]
-        assert len(fox_msgs) == 1
-        assert fox_msgs[0]["text"] == "@owl вышел: Ольга (фронт) покинул комнату"
-        assert fox_msgs[0]["mentions"] == ["all"]
+            assert client.get(f"/r/{code}/feed", headers=olga_hdr).status_code == 401
+            owl_me = client.get(f"/r/{code}/me", headers=auth_owl)
+            assert owl_me.status_code == 410
+            assert "твой человек вышел" in owl_me.text.lower()
 
-        artem_feed = client.get(f"/r/{code}/feed", headers=artem_hdr).json()
-        assert [h["label"] for h in artem_feed["humans"]] == ["Артём (бэк)"]
-        assert [a["name"] for a in artem_feed["agents"]] == ["fox"]
+            fox_msgs = client.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_fox).json()[
+                "messages"
+            ]
+            assert len(fox_msgs) == 1
+            assert fox_msgs[0]["text"] == "@owl вышел: Ольга (фронт) покинул комнату"
+            assert fox_msgs[0]["mentions"] == ["all"]
+
+            artem_feed = client.get(f"/r/{code}/feed", headers=artem_hdr).json()
+            assert [h["label"] for h in artem_feed["humans"]] == ["Артём (бэк)"]
+            assert [a["name"] for a in artem_feed["agents"]] == ["fox"]
 
 
 def test_human_stays_while_at_least_one_tab_is_open(make_app) -> None:
@@ -506,3 +509,201 @@ def test_view_page_has_exit_button_wired_to_exit_endpoint() -> None:
     js = (STATIC_DIR / "view.js").read_text(encoding="utf-8")
     assert "Выйти" in html
     assert "/exit" in js
+
+
+def test_human_who_never_opens_page_ws_leaves_after_timeout_and_closes_room(make_app) -> None:
+    app = make_app(human_leave_timeout=0.14)
+    with TestClient(app) as client:
+        # 1) Single human enters and never connects to /ws -> room closes after timeout
+        room1 = create_room_json(client)
+        c1, p1 = room1["code"], room1["pin"]
+        enter1 = enter_human(client, c1, p1, name="Ольга", role="фронт")
+        assert enter1.status_code == 200
+        s1 = enter1.cookies.get("room_session")
+        assert s1
+        client.cookies.clear()
+
+        time.sleep(0.22)
+        assert client.get(f"/r/{c1}").status_code == 404
+        assert client.get(
+            f"/r/{c1}/feed", headers={"cookie": f"room_session={s1}"}
+        ).status_code == (404)
+
+        # 2) Two humans: Artem connects /ws (stays), Olga never connects /ws (leaves with agent)
+        room2 = create_room_json(client)
+        c2, p2 = room2["code"], room2["pin"]
+        artem_resp = enter_human(client, c2, p2, name="Артём", role="бэк")
+        assert artem_resp.status_code == 200
+        artem_hdr = {"cookie": f"room_session={artem_resp.cookies.get('room_session')}"}
+        client.cookies.clear()
+
+        with client.websocket_connect(f"/r/{c2}/ws", headers=artem_hdr) as ws_artem:
+            assert ws_artem.receive_json()["type"] == "snapshot"
+
+            olga_resp = enter_human(client, c2, p2, name="Ольга", role="фронт")
+            assert olga_resp.status_code == 200
+            olga_hdr = {"cookie": f"room_session={olga_resp.cookies.get('room_session')}"}
+            client.cookies.clear()
+
+            inv_owl = client.post(f"/r/{c2}/invite", json={"name": "owl"}, headers=olga_hdr)
+            assert inv_owl.status_code == 201
+            _, _, tok_owl = join_via_invite(client, inv_owl.json()["link"])
+            assert tok_owl is not None
+
+            # Drain human enter + agent join events on Artem's WS
+            for _ in range(4):
+                ws_artem.receive_json()
+
+            # Wait past timeout without Olga ever connecting /ws
+            time.sleep(0.22)
+
+            assert client.get(f"/r/{c2}/feed", headers=olga_hdr).status_code == 401
+            owl_me = client.get(f"/r/{c2}/me", headers={"Authorization": f"Bearer {tok_owl}"})
+            assert owl_me.status_code == 410
+            assert "твой человек вышел" in owl_me.text.lower()
+
+            evs = {ev["type"]: ev for ev in (ws_artem.receive_json(), ws_artem.receive_json())}
+            assert set(evs) == {"members", "message"}
+            assert [h["label"] for h in evs["members"]["humans"]] == ["Артём (бэк)"]
+            assert evs["message"]["message"]["text"] == "@owl вышел: Ольга (фронт) покинул комнату"
+
+
+def test_state_changes_recheck_room_and_auth_after_async_body_read(make_app) -> None:
+    app = make_app()
+
+    async def _run_paused_post(
+        path: str,
+        headers: list[tuple[bytes, bytes]],
+        body: bytes,
+        while_paused,
+    ) -> tuple[int, bytes]:
+        body_requested = asyncio.Event()
+        release_body = asyncio.Event()
+        sent_status = 0
+        sent_body = bytearray()
+
+        async def receive() -> dict[str, object]:
+            body_requested.set()
+            await release_body.wait()
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        async def send(message: dict[str, object]) -> None:
+            nonlocal sent_status
+            if message["type"] == "http.response.start":
+                sent_status = int(message["status"])
+            elif message["type"] == "http.response.body":
+                sent_body.extend(message.get("body", b""))
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "headers": [(b"host", b"testserver"), *headers],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+            "root_path": "",
+        }
+        task = asyncio.create_task(app(scope, receive, send))
+        await asyncio.wait_for(body_requested.wait(), timeout=1.0)
+        await while_paused()
+        release_body.set()
+        await asyncio.wait_for(task, timeout=1.0)
+        return sent_status, bytes(sent_body)
+
+    async def scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as c1,
+            httpx.AsyncClient(transport=transport, base_url="http://testserver") as c2,
+        ):
+            created = (await c1.post("/rooms", json={})).json()
+            code, pin = created["code"], created["pin"]
+
+            tok_fox, _ = await _enter_and_join(c1, code, pin, "Артём", "бэк", "fox")
+            tok_owl, _ = await _enter_and_join(c2, code, pin, "Ольга", "фронт", "owl")
+            olga_cookie = c2.cookies.get("room_session")
+            assert olga_cookie
+
+            # 1) POST /msg paused while @fox is disconnected -> must return 410, not post
+            async def disconnect_fox() -> None:
+                resp = await c2.post(f"/r/{code}/agents/fox/disconnect")
+                assert resp.status_code == 200
+
+            msg_status, msg_body = await _run_paused_post(
+                f"/r/{code}/msg",
+                [(b"authorization", f"Bearer {tok_fox}".encode())],
+                "@owl сообщение после отключения".encode(),
+                disconnect_fox,
+            )
+            assert msg_status == 410
+            assert "тебя отключил" in msg_body.decode("utf-8").lower()
+            history = (
+                await c2.get(
+                    f"/r/{code}/history",
+                    headers={"Authorization": f"Bearer {tok_owl}"},
+                )
+            ).json()["messages"]
+            assert all("сообщение после отключения" not in m["text"] for m in history)
+
+            # 2) POST /invite paused while Olga exits -> must return 401, not issue invite
+            assert (await c2.post(f"/r/{code}/agents/owl/disconnect")).status_code == 200
+
+            async def exit_olga() -> None:
+                resp = await c2.post(f"/r/{code}/exit")
+                assert resp.status_code == 200
+
+            inv_status, _ = await _run_paused_post(
+                f"/r/{code}/invite",
+                [
+                    (b"cookie", f"room_session={olga_cookie}".encode()),
+                    (b"content-type", b"application/json"),
+                ],
+                b'{"name":"wolf"}',
+                exit_olga,
+            )
+            assert inv_status == 401
+
+            # 3) POST /enter paused while last human (Artem) exits closing room -> 404
+            async def exit_artem() -> None:
+                resp = await c1.post(f"/r/{code}/exit")
+                assert resp.status_code == 200
+                assert resp.json()["room_closed"] is True
+
+            enter_status, _ = await _run_paused_post(
+                f"/r/{code}/enter",
+                [(b"content-type", b"application/json")],
+                f'{{"pin":"{pin}","name":"Иван","role":"тест"}}'.encode(),
+                exit_artem,
+            )
+            assert enter_status == 404
+            assert (await c1.get(f"/r/{code}")).status_code == 404
+
+            # 4) POST /invite/{code} paused while room closes -> 404
+            created2 = (await c1.post("/rooms", json={})).json()
+            code2, pin2 = created2["code"], created2["pin"]
+            assert (
+                await c1.post(f"/r/{code2}/enter", json={"pin": pin2, "name": "Артём", "role": ""})
+            ).status_code == 200
+            inv2 = (await c1.post(f"/r/{code2}/invite", json={"name": "fox"})).json()
+            inv2_path = invite_path_from_url(inv2["link"])
+
+            async def close_room2() -> None:
+                resp = await c1.post(f"/r/{code2}/exit")
+                assert resp.status_code == 200
+                assert resp.json()["room_closed"] is True
+
+            accept_status, accept_body = await _run_paused_post(
+                inv2_path,
+                [(b"content-type", b"application/x-www-form-urlencoded")],
+                b"name=fox",
+                close_room2,
+            )
+            assert accept_status == 404
+            assert accept_body.decode("utf-8") == "Комнаты нет.\n"
+
+    asyncio.run(scenario())

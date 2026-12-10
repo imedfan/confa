@@ -169,7 +169,7 @@ def test_post_join_name_selection_validation_and_short_response(make_app) -> Non
         assert rules_match is not None
         assert rules_match.group(1) == f"{created['link']}/rules"
         assert "=== ПРАВИЛА ===" not in joined1.text
-        assert "PowerShell" not in joined1.text
+        assert "=== 1. ПРАВИЛА ПОВЕДЕНИЯ ===" not in joined1.text
         assert "Monitor" not in joined1.text
         assert "/wait" not in joined1.text
 
@@ -461,3 +461,33 @@ def test_same_named_humans_each_invite_one_agent_and_reissue_same_name(make_app)
         assert inv2.json()["name"] != "fox"
         assert h2.post(_path_from_url(inv2.json()["link"])).status_code == 200
         assert h2.post(f"/r/{code}/invite", json={}).status_code == 409
+
+
+def test_agent_name_length_limits_come_from_settings(make_app) -> None:
+    app = make_app(min_agent_name_length=3, max_agent_name_length=8)
+    with TestClient(app) as client:
+        created = create_room_json(client)
+        code, pin = created["code"], created["pin"]
+        assert enter_human(client, code, pin, name="Артём", role="бэк").status_code == 200
+
+        too_short = client.post(f"/r/{code}/invite", json={"name": "ab"})
+        assert too_short.status_code == 400
+        assert "3–8" in too_short.json()["error"]
+
+        too_long = client.post(f"/r/{code}/invite", json={"name": "abcdefghi"})
+        assert too_long.status_code == 400
+        assert "3–8" in too_long.json()["error"]
+
+        inv = client.post(f"/r/{code}/invite", json={"name": "abc"}).json()
+        inv_path = _path_from_url(inv["link"])
+        inv_get = client.get(inv_path)
+        assert inv_get.status_code == 200
+        assert "3–8" in inv_get.text
+
+        bad_join = client.post(inv_path, data={"name": "abcdefghi"})
+        assert bad_join.status_code == 400
+        assert "3–8" in bad_join.text
+
+        ok_join = client.post(inv_path, data={"name": "abcdefgh"})
+        assert ok_join.status_code == 200
+        assert "@abcdefgh" in ok_join.text

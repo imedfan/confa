@@ -5,6 +5,7 @@ import time
 
 import httpx
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
 
 from tests.conftest import (
     TOKEN_RE,
@@ -359,5 +360,164 @@ def test_aborted_wait_does_not_lose_messages(make_app) -> None:
             assert [m["text"] for m in after_disconnect.json()["messages"]] == [
                 "@bob до http.disconnect"
             ]
+
+    asyncio.run(scenario())
+
+
+def test_wait_late_disconnect_during_response_send_preserves_messages(make_app) -> None:
+    app = make_app(disconnect_poll_interval=0.02)
+
+    def _wait_scope(room_id: str, token: str, query: bytes) -> dict[str, object]:
+        return {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": f"/r/{room_id}/wait",
+            "raw_path": f"/r/{room_id}/wait".encode(),
+            "query_string": query,
+            "headers": [
+                (b"host", b"testserver"),
+                (b"authorization", f"Bearer {token}".encode()),
+            ],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+            "root_path": "",
+        }
+
+    async def scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            room_id, tokens = await _async_setup_room(client, "alice", "bob")
+            auth_a = {"Authorization": f"Bearer {tokens['alice']}"}
+            auth_b = {"Authorization": f"Bearer {tokens['bob']}"}
+
+            # Case 1: transport marks disconnect during http.response.body without raising
+            await client.post(
+                f"/r/{room_id}/msg",
+                headers=auth_a,
+                content="@bob поздний обрыв при отправке".encode(),
+            )
+            disconnected = asyncio.Event()
+            body_req_done = False
+
+            async def receive_silent_drop() -> dict[str, object]:
+                nonlocal body_req_done
+                if not body_req_done:
+                    body_req_done = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                await disconnected.wait()
+                return {"type": "http.disconnect"}
+
+            async def send_silent_drop(message: dict[str, object]) -> None:
+                if message["type"] == "http.response.body":
+                    disconnected.set()
+
+            await asyncio.wait_for(
+                app(
+                    _wait_scope(room_id, tokens["bob"], b"timeout=0&settle=0&format=text"),
+                    receive_silent_drop,
+                    send_silent_drop,
+                ),
+                timeout=1.0,
+            )
+
+            feed1 = (await client.get(f"/r/{room_id}/feed")).json()
+            bob1 = next(a for a in feed1["agents"] if a["name"] == "bob")
+            assert bob1["listening"] is False
+
+            retry1 = await client.get(f"/r/{room_id}/wait?timeout=0&settle=0", headers=auth_b)
+            assert retry1.status_code == 200
+            assert [m["text"] for m in retry1.json()["messages"]] == [
+                "@bob поздний обрыв при отправке"
+            ]
+
+            # Case 2: send raises ClientDisconnect during http.response.body
+            await client.post(
+                f"/r/{room_id}/msg",
+                headers=auth_a,
+                content="@bob ошибка отправки тела".encode(),
+            )
+            body_req_done2 = False
+
+            async def receive_raise() -> dict[str, object]:
+                nonlocal body_req_done2
+                if not body_req_done2:
+                    body_req_done2 = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                await asyncio.Future()
+                return {"type": "http.disconnect"}
+
+            async def send_raise(message: dict[str, object]) -> None:
+                if message["type"] == "http.response.body":
+                    raise ClientDisconnect
+
+            await asyncio.wait_for(
+                app(
+                    _wait_scope(room_id, tokens["bob"], b"timeout=0&settle=0"),
+                    receive_raise,
+                    send_raise,
+                ),
+                timeout=1.0,
+            )
+
+            feed2 = (await client.get(f"/r/{room_id}/feed")).json()
+            bob2 = next(a for a in feed2["agents"] if a["name"] == "bob")
+            assert bob2["listening"] is False
+
+            retry2 = await client.get(f"/r/{room_id}/wait?timeout=0&settle=0", headers=auth_b)
+            assert retry2.status_code == 200
+            assert [m["text"] for m in retry2.json()["messages"]] == ["@bob ошибка отправки тела"]
+
+            # Case 3: new listener advances cursor while old /wait send is in flight
+            await client.post(
+                f"/r/{room_id}/msg",
+                headers=auth_a,
+                content="@bob пачка 1".encode(),
+            )
+            send_started = asyncio.Event()
+            release_old_send = asyncio.Event()
+            body_req_done3 = False
+
+            async def receive_old() -> dict[str, object]:
+                nonlocal body_req_done3
+                if not body_req_done3:
+                    body_req_done3 = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                await asyncio.Future()
+                return {"type": "http.disconnect"}
+
+            async def send_old(message: dict[str, object]) -> None:
+                if message["type"] == "http.response.body" and not send_started.is_set():
+                    send_started.set()
+                    await release_old_send.wait()
+
+            old_task = asyncio.create_task(
+                app(
+                    _wait_scope(room_id, tokens["bob"], b"timeout=0&settle=0"),
+                    receive_old,
+                    send_old,
+                )
+            )
+            await asyncio.wait_for(send_started.wait(), timeout=1.0)
+
+            await client.post(
+                f"/r/{room_id}/msg",
+                headers=auth_a,
+                content="@bob пачка 2".encode(),
+            )
+            newer = await client.get(f"/r/{room_id}/wait?timeout=0&settle=0", headers=auth_b)
+            assert newer.status_code == 200
+            assert [m["text"] for m in newer.json()["messages"]] == ["@bob пачка 1", "@bob пачка 2"]
+
+            release_old_send.set()
+            await asyncio.wait_for(old_task, timeout=1.0)
+
+            after_handover = await client.get(
+                f"/r/{room_id}/wait?timeout=0&settle=0", headers=auth_b
+            )
+            assert after_handover.status_code == 200
+            assert after_handover.json() == {"messages": []}
 
     asyncio.run(scenario())

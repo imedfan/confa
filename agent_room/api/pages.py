@@ -102,13 +102,14 @@ async def room_page(room_code: str, request: Request) -> Response:
 
 @router.post("/r/{room_code}/enter")
 async def enter_room(room_code: str, request: Request) -> Response:
+    content_type = request.headers.get("content-type") or ""
+    body_text = await read_body_text(request)
     store = get_store(request)
     room = store.get(room_code)
     if room is None:
         return json_response(ROOM_NOT_FOUND_JSON, status_code=404)
     settings = get_settings(request)
-    content_type = request.headers.get("content-type") or ""
-    form = parse_form(await read_body_text(request), content_type)
+    form = parse_form(body_text, content_type)
     try:
         result = store.enter_human(
             room,
@@ -119,6 +120,7 @@ async def enter_room(room_code: str, request: Request) -> Response:
             max_role_length=settings.max_human_role_length,
             pin_max_attempts=settings.pin_max_attempts,
             pin_lockout_seconds=settings.pin_lockout_seconds,
+            leave_timeout=settings.human_leave_timeout,
         )
     except PinLockedError as exc:
         retry_after = max(1, math.ceil(exc.retry_after))
@@ -153,6 +155,8 @@ async def enter_room(room_code: str, request: Request) -> Response:
 
 @router.post("/r/{room_code}/invite")
 async def invite_agent(room_code: str, request: Request) -> Response:
+    content_type = request.headers.get("content-type") or ""
+    body_text = await read_body_text(request)
     store = get_store(request)
     room = store.get(room_code)
     if room is None:
@@ -162,22 +166,28 @@ async def invite_agent(room_code: str, request: Request) -> Response:
         return json_response(SESSION_REQUIRED_JSON, status_code=401)
     settings = get_settings(request)
     templates = get_templates(request)
-    content_type = request.headers.get("content-type") or ""
-    form = parse_form(await read_body_text(request), content_type)
+    form = parse_form(body_text, content_type)
     try:
         invitation = store.create_invitation(
             room,
             human,
             raw_name=form.get("name") or "",
+            min_name_length=settings.min_agent_name_length,
+            max_name_length=settings.max_agent_name_length,
         )
     except HumanAlreadyHasAgentError as exc:
         return json_response(
             {"error": f"У вас уже есть агент @{exc.agent_name} в комнате."},
             status_code=409,
         )
-    except InvalidNameError:
+    except InvalidNameError as exc:
         return json_response(
-            {"error": "Имя агента: латиница, цифры и дефис, 2–48 символов, не all и не system."},
+            {
+                "error": (
+                    f"Имя агента: латиница, цифры и дефис, "
+                    f"{exc.min_length}–{exc.max_length} символов, не all и не system."
+                )
+            },
             status_code=400,
         )
     except NameTakenError as exc:

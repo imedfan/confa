@@ -127,11 +127,29 @@ def test_unknown_room_in_browser_and_api_returns_404(client: TestClient) -> None
 
     missing_view = client.get("/r/no-such-room/view")
     assert missing_view.status_code == 404
-    assert missing_view.text == "not found\n"
+    assert missing_view.headers["content-type"].startswith("text/plain")
+    assert missing_view.text == "Маршрут не найден.\n"
 
     unknown_path = client.get("/unknown")
     assert unknown_path.status_code == 404
-    assert unknown_path.text == "not found\n"
+    assert unknown_path.headers["content-type"].startswith("text/plain")
+    assert unknown_path.text == "Маршрут не найден.\n"
+
+
+def test_wrong_method_returns_russian_405_with_allow_header(client: TestClient) -> None:
+    created = create_room_json(client)
+    code = created["code"]
+
+    resp = client.get(f"/r/{code}/msg")
+    assert resp.status_code == 405
+    assert resp.headers["content-type"].startswith("text/plain")
+    assert resp.text == "Метод не поддерживается.\n"
+    assert "POST" in resp.headers.get("allow", "")
+
+    rooms_get = client.get("/rooms")
+    assert rooms_get.status_code == 405
+    assert rooms_get.text == "Метод не поддерживается.\n"
+    assert "POST" in rooms_get.headers.get("allow", "")
 
 
 def test_restart_does_not_restore_room_from_journal(make_app, tmp_path: Path) -> None:

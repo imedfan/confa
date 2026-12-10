@@ -3,6 +3,7 @@ import concurrent.futures
 import re
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -613,3 +614,105 @@ def test_rules_include_claude_code_monitor_ws_with_timeout_and_curl_fallback(mak
         rules = client.get(f"/r/{code}/rules", headers={"Authorization": f"Bearer {tok}"})
         assert rules.status_code == 200
         assert f"wss://room.example.com/r/{code}/agent/ws?token={tok}" in rules.text
+
+
+def test_agent_ws_superseded_during_inflight_send_does_not_regress_cursor(make_app) -> None:
+    app = make_app(default_settle=0.0)
+    with TestClient(app) as client:
+        created = create_room_json(client)
+        code, pin = created["code"], created["pin"]
+        _, _, tok_a = invite_and_join_agent(
+            client, code, pin, name="alice", human_name="Артём", human_role="бэк"
+        )
+        _, _, tok_b = invite_and_join_agent(
+            client, code, pin, name="bob", human_name="Ольга", human_role="фронт"
+        )
+        assert tok_a is not None
+        assert tok_b is not None
+        auth_a = {"Authorization": f"Bearer {tok_a}"}
+        auth_b = {"Authorization": f"Bearer {tok_b}"}
+        _flush_wait(client, code, tok_b)
+
+        assert (
+            client.post(
+                f"/r/{code}/msg", headers=auth_a, content="@bob сообщение 1".encode()
+            ).status_code
+            == 200
+        )
+
+        async def scenario() -> None:
+            send_started = asyncio.Event()
+            release_send = asyncio.Event()
+            closed_event = asyncio.Event()
+            close_codes: list[int] = []
+            connected = False
+
+            async def receive() -> dict[str, object]:
+                nonlocal connected
+                if not connected:
+                    connected = True
+                    return {"type": "websocket.connect"}
+                await closed_event.wait()
+                return {"type": "websocket.disconnect", "code": 1000}
+
+            async def send(message: dict[str, object]) -> None:
+                if message.get("type") == "websocket.send":
+                    send_started.set()
+                    await release_send.wait()
+                elif message.get("type") == "websocket.close":
+                    close_codes.append(int(message.get("code", 1000)))
+                    closed_event.set()
+
+            scope = {
+                "type": "websocket",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "scheme": "ws",
+                "path": f"/r/{code}/agent/ws",
+                "raw_path": f"/r/{code}/agent/ws".encode(),
+                "query_string": f"token={tok_b}&settle=0".encode(),
+                "headers": [(b"host", b"testserver")],
+                "subprotocols": [],
+                "client": ("127.0.0.1", 12345),
+                "server": ("testserver", 80),
+                "root_path": "",
+            }
+
+            old_ws_task = asyncio.create_task(app(scope, receive, send))
+            await asyncio.wait_for(send_started.wait(), timeout=1.0)
+
+            # While old WS send_text is suspended, message 2 arrives and a new listener delivers
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as async_client:
+                post2 = await async_client.post(
+                    f"/r/{code}/msg",
+                    headers=auth_a,
+                    content="@bob сообщение 2".encode(),
+                )
+                assert post2.status_code == 200
+
+                new_wait = await async_client.get(
+                    f"/r/{code}/wait?timeout=0&settle=0",
+                    headers=auth_b,
+                )
+                assert new_wait.status_code == 200
+                assert [m["text"] for m in new_wait.json()["messages"]] == [
+                    "@bob сообщение 1",
+                    "@bob сообщение 2",
+                ]
+
+                # Now old WS finishes send_text -> must NOT regress cursor back to message 1
+                release_send.set()
+                await asyncio.wait_for(old_ws_task, timeout=1.0)
+                assert close_codes == [4409]
+
+                after_old = await async_client.get(
+                    f"/r/{code}/wait?timeout=0&settle=0",
+                    headers=auth_b,
+                )
+                assert after_old.status_code == 200
+                assert after_old.json() == {"messages": []}
+
+        asyncio.run(scenario())

@@ -1,10 +1,12 @@
 import asyncio
 import contextlib
+import json
 import math
 import time
 
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 from starlette.requests import ClientDisconnect
+from starlette.types import Receive, Scope, Send
 
 from agent_room.api.common import (
     ROOM_NOT_FOUND_TEXT,
@@ -66,7 +68,6 @@ AUTH_REQUIRED_GET = (
     "Нужен заголовок Authorization: Bearer <токен>. Токен выдаётся при входе по приглашению.\n"
 )
 AUTH_REQUIRED_POST = "Нужен заголовок Authorization: Bearer <токен>.\n"
-INVALID_NAME_TEXT = "Имя: латиница, цифры и дефис, 2–48 символов, не all и не system.\n"
 INVITE_NOT_FOUND_TEXT = (
     "Приглашение не найдено. Проверь ссылку или попроси у своего человека новую.\n"
 )
@@ -120,6 +121,92 @@ def _agent_ws_termination(
     if agent.gen != my_gen:
         return WS_CLOSE_SUPERSEDED, _truncate_ws_reason(SUPERSEDED_TEXT.strip())
     return None
+
+
+def _wait_termination(
+    store: RoomStore,
+    room: Room,
+    agent: Agent,
+    my_gen: int,
+) -> tuple[int, str] | None:
+    revoked = room.revoked_tokens.get(agent.token)
+    if revoked is not None:
+        return 410, f"{revoked.reason}\n"
+    if store.get(room.code) is not room:
+        return 404, ROOM_NOT_FOUND_TEXT
+    if agent.gen != my_gen:
+        return 409, SUPERSEDED_TEXT
+    return None
+
+
+class _WaitDeliveryResponse(Response):
+    def __init__(
+        self,
+        *,
+        content: str,
+        media_type: str,
+        request: Request,
+        store: RoomStore,
+        room: Room,
+        agent: Agent,
+        my_gen: int,
+        target_cursor: int,
+    ) -> None:
+        super().__init__(
+            content=content,
+            status_code=200,
+            media_type=media_type,
+            headers={"Cache-Control": "no-store"},
+        )
+        self._request = request
+        self._store = store
+        self._room = room
+        self._agent = agent
+        self._my_gen = my_gen
+        self._target_cursor = target_cursor
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            term = _wait_termination(self._store, self._room, self._agent, self._my_gen)
+            if term is not None:
+                fallback = text_response(term[1], status_code=term[0])
+                await fallback(scope, receive, send)
+                return
+            if await self._request.is_disconnected():
+                return
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": self.status_code,
+                    "headers": self.raw_headers,
+                }
+            )
+            await send(
+                {
+                    "type": "http.response.body",
+                    "body": self.body,
+                    "more_body": True,
+                }
+            )
+            if await self._request.is_disconnected():
+                return
+            await send(
+                {
+                    "type": "http.response.body",
+                    "body": b"",
+                    "more_body": False,
+                }
+            )
+            self._store.commit_cursor(
+                self._room,
+                self._agent,
+                self._my_gen,
+                self._target_cursor,
+            )
+        except ClientDisconnect:
+            return
+        finally:
+            self._store.end_listening(self._room, self._agent)
 
 
 async def _wait_ws_disconnect(websocket: WebSocket) -> None:
@@ -188,8 +275,7 @@ async def _deliver_agent_ws(
             if batch:
                 payload = "\n".join(format_message_line(room, msg) for msg in batch)
                 await websocket.send_text(payload)
-                agent.cursor = target_cursor
-                agent.last_seen = time.time()
+                store.commit_cursor(room, agent, my_gen, target_cursor)
     except (WebSocketDisconnect, RuntimeError):
         return
 
@@ -228,19 +314,29 @@ async def get_invitation(room_code: str, invite_code: str, request: Request) -> 
     settings = get_settings(request)
     templates = get_templates(request)
     invite_link = f"{public_url(request, settings)}/r/{room.code}/invite/{invitation.code}"
-    return text_response(templates.render_invitation(room, human, invitation, invite_link))
+    return text_response(
+        templates.render_invitation(
+            room,
+            human,
+            invitation,
+            invite_link,
+            min_name_length=settings.min_agent_name_length,
+            max_name_length=settings.max_agent_name_length,
+        )
+    )
 
 
 @router.post("/r/{room_code}/invite/{invite_code}")
 async def accept_invitation(room_code: str, invite_code: str, request: Request) -> Response:
+    content_type = request.headers.get("content-type") or ""
+    body_text = await read_body_text(request)
     store = get_store(request)
     room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
     settings = get_settings(request)
     templates = get_templates(request)
-    content_type = request.headers.get("content-type") or ""
-    form = parse_form(await read_body_text(request), content_type)
+    form = parse_form(body_text, content_type)
     revoked_reason = revoked_reason_from_request(request, room)
     if revoked_reason is not None:
         return text_response(f"{revoked_reason}\n", status_code=410)
@@ -251,6 +347,8 @@ async def accept_invitation(room_code: str, invite_code: str, request: Request) 
             invite_code=invite_code,
             raw_name=form.get("name") or "",
             current_agent=current_agent,
+            min_name_length=settings.min_agent_name_length,
+            max_name_length=settings.max_agent_name_length,
         )
     except InvitationNotFoundError:
         return text_response(INVITE_NOT_FOUND_TEXT, status_code=404)
@@ -275,8 +373,12 @@ async def accept_invitation(room_code: str, invite_code: str, request: Request) 
             f"У этого человека уже есть агент @{exc.agent_name} в комнате.\n",
             status_code=409,
         )
-    except InvalidNameError:
-        return text_response(INVALID_NAME_TEXT, status_code=400)
+    except InvalidNameError as exc:
+        return text_response(
+            f"Имя: латиница, цифры и дефис, {exc.min_length}–{exc.max_length} символов, "
+            "не all и не system.\n",
+            status_code=400,
+        )
     except NameTakenError as exc:
         return text_response(
             f"Имя @{exc.name} уже занято. Выбери другое имя.\n",
@@ -346,6 +448,11 @@ async def room_members(room_code: str, request: Request) -> Response:
 
 @router.get("/r/{room_code}/wait")
 async def wait_room(room_code: str, request: Request) -> Response:
+    try:
+        await request.body()
+    except ClientDisconnect:
+        return Response(status_code=204)
+
     store = get_store(request)
     room = store.get(room_code)
     if room is None:
@@ -366,34 +473,22 @@ async def wait_room(room_code: str, request: Request) -> Response:
     settle = max(0.0, min(raw_settle, settings.max_settle))
     include_all = request.query_params.get("all") in ("1", "true", "yes")
 
-    try:
-        await request.body()
-    except ClientDisconnect:
-        return Response(status_code=204)
-
-    revoked = room.revoked_tokens.get(agent.token)
-    if revoked is not None:
-        return text_response(f"{revoked.reason}\n", status_code=410)
-
     events = store.events(room.code)
     poll_interval = settings.disconnect_poll_interval
 
     my_gen = store.begin_listening(room, agent)
 
     status = "timeout"
-    revoked_reason: str | None = None
+    termination: tuple[int, str] | None = None
     batch: list[Message] = []
+    hand_off_to_response = False
     try:
         deadline = time.monotonic() + timeout
         while True:
             ver = events.version
-            revoked = room.revoked_tokens.get(agent.token)
-            if revoked is not None:
-                revoked_reason = revoked.reason
-                status = "revoked"
-                break
-            if agent.gen != my_gen:
-                status = "superseded"
+            termination = _wait_termination(store, room, agent, my_gen)
+            if termination is not None:
+                status = "terminated"
                 break
             if await request.is_disconnected():
                 status = "gone"
@@ -415,13 +510,9 @@ async def wait_room(room_code: str, request: Request) -> Response:
             quiet_until = time.monotonic() + settle
             while True:
                 ver = events.version
-                revoked = room.revoked_tokens.get(agent.token)
-                if revoked is not None:
-                    revoked_reason = revoked.reason
-                    status = "revoked"
-                    break
-                if agent.gen != my_gen:
-                    status = "superseded"
+                termination = _wait_termination(store, room, agent, my_gen)
+                if termination is not None:
+                    status = "terminated"
                     break
                 if await request.is_disconnected():
                     status = "gone"
@@ -438,28 +529,47 @@ async def wait_room(room_code: str, request: Request) -> Response:
                         await events.wait_change(ver)
 
         if status == "ok":
-            revoked = room.revoked_tokens.get(agent.token)
-            if revoked is not None:
-                revoked_reason = revoked.reason
-                status = "revoked"
+            termination = _wait_termination(store, room, agent, my_gen)
+            if termination is not None:
+                status = "terminated"
             elif await request.is_disconnected():
                 status = "gone"
             else:
+                target_cursor = len(room.messages)
                 batch = pending_messages(room, agent, include_all=include_all)
-                agent.cursor = len(room.messages)
+                if batch:
+                    if request.query_params.get("format") == "text":
+                        lines = [format_message_line(room, msg) for msg in batch]
+                        content = "".join(f"{line}\n" for line in lines)
+                        media_type = "text/plain; charset=utf-8"
+                    else:
+                        content = json.dumps(
+                            {"messages": [msg.to_dict() for msg in batch]},
+                            ensure_ascii=False,
+                        )
+                        media_type = "application/json; charset=utf-8"
+                    hand_off_to_response = True
+                    return _WaitDeliveryResponse(
+                        content=content,
+                        media_type=media_type,
+                        request=request,
+                        store=store,
+                        room=room,
+                        agent=agent,
+                        my_gen=my_gen,
+                        target_cursor=target_cursor,
+                    )
     finally:
-        store.end_listening(room, agent)
+        if not hand_off_to_response:
+            store.end_listening(room, agent)
 
-    if status == "revoked" and revoked_reason is not None:
-        return text_response(f"{revoked_reason}\n", status_code=410)
-    if status == "superseded":
-        return text_response(SUPERSEDED_TEXT, status_code=409)
+    if status == "terminated" and termination is not None:
+        return text_response(termination[1], status_code=termination[0])
     if status == "gone":
         return Response(status_code=204)
     if request.query_params.get("format") == "text":
-        lines = [format_message_line(room, msg) for msg in batch]
-        return text_response("".join(f"{line}\n" for line in lines))
-    return json_response({"messages": [msg.to_dict() for msg in batch]})
+        return text_response("")
+    return json_response({"messages": []})
 
 
 @router.websocket("/r/{room_code}/agent/ws")
@@ -542,6 +652,8 @@ async def agent_ws(room_code: str, websocket: WebSocket) -> None:
 
 @router.post("/r/{room_code}/msg")
 async def post_msg(room_code: str, request: Request) -> Response:
+    content_type = (request.headers.get("content-type") or "").lower()
+    text = await read_body_text(request)
     store = get_store(request)
     room = store.get(room_code)
     if room is None:
@@ -554,8 +666,6 @@ async def post_msg(room_code: str, request: Request) -> Response:
     if auth_error is not None or agent is None:
         return auth_error or text_response(AUTH_REQUIRED_POST, status_code=401)
     settings = get_settings(request)
-    content_type = (request.headers.get("content-type") or "").lower()
-    text = await read_body_text(request)
     reply_to: object = request.query_params.get("reply_to")
     if "json" in content_type or text.startswith("text="):
         form = parse_form(text, content_type)
@@ -568,6 +678,8 @@ async def post_msg(room_code: str, request: Request) -> Response:
             raw_text=text,
             raw_reply_to=reply_to,
             max_text_length=settings.max_text_length,
+            min_name_length=settings.min_agent_name_length,
+            max_name_length=settings.max_agent_name_length,
         )
     except EmptyMessageError:
         return text_response("Пустое сообщение.\n", status_code=400)

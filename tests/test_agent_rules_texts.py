@@ -68,6 +68,10 @@ def test_prompt_and_short_entry_flow_lead_to_agent_rules(make_app) -> None:
             join_curl_lines[0]
             == f'curl -s -H "Authorization: Bearer {token}" "http://10.0.0.5:8787/r/{code}/rules"'
         )
+        assert (
+            f'curl.exe -s -H "Authorization: Bearer {token}" "http://10.0.0.5:8787/r/{code}/rules"'
+            in join_text
+        )
         assert "{{" not in join_text
         assert "}}" not in join_text
 
@@ -289,3 +293,34 @@ def test_rules_commands_execute_as_is_against_app(make_app) -> None:
         )
         assert leave_resp.status_code == 200
         assert "вышел" in leave_resp.text.lower()
+
+
+def test_template_rendering_does_not_expand_placeholders_inside_human_label(make_app) -> None:
+    app = make_app(public_url="http://10.0.0.5:8787")
+    with TestClient(app) as client:
+        created = create_room_json(client)
+        code, pin = created["code"], created["pin"]
+        tricky_role = "{{token}} {{base}} {{agent_name}}"
+        expected_label = f"Артём ({tricky_role})"
+        assert enter_human(client, code, pin, name="Артём", role=tricky_role).status_code == 200
+
+        inv = issue_invite(client, code, name="fox")
+        inv_resp = client.get(invite_path_from_url(inv["link"]))
+        assert inv_resp.status_code == 200
+        assert f"Ты — агент человека: {expected_label}." in inv_resp.text
+
+        status, join_text, token = join_via_invite(client, inv["link"])
+        assert status == 200 and token is not None
+        assert f"как @fox — {expected_label}." in join_text
+        assert f"Участники: @fox — {expected_label}\n" in join_text
+        assert f"({token}" not in join_text
+
+        auth = {"Authorization": f"Bearer {token}"}
+        rules = client.get(f"/r/{code}/rules", headers=auth)
+        assert rules.status_code == 200
+        assert f"как @fox — {expected_label}." in rules.text
+        assert f"Участники: @fox — {expected_label}\n" in rules.text
+
+        me = client.get(f"/r/{code}/me", headers=auth)
+        assert me.status_code == 200
+        assert f"Человек: {expected_label}\n" in me.text

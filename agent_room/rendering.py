@@ -1,9 +1,18 @@
+import re
 from pathlib import Path
 
 from agent_room.domain.delivery import format_participants
-from agent_room.domain.models import Agent, Human, Invitation, Room
+from agent_room.domain.models import (
+    DEFAULT_MAX_AGENT_NAME_LENGTH,
+    DEFAULT_MIN_AGENT_NAME_LENGTH,
+    Agent,
+    Human,
+    Invitation,
+    Room,
+)
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+_PLACEHOLDER_RE = re.compile(r"\{\{([a-zA-Z0-9_]+)\}\}")
 
 
 def _agent_ws_url(base: str, token: str) -> str:
@@ -22,9 +31,10 @@ class TemplateRenderer:
 
     def render(self, template_name: str, values: dict[str, str]) -> str:
         text = (self._templates_dir / template_name).read_text(encoding="utf-8")
-        for key, value in values.items():
-            text = text.replace("{{" + key + "}}", value)
-        return text
+        return _PLACEHOLDER_RE.sub(
+            lambda match: values.get(match.group(1), match.group(0)),
+            text,
+        )
 
     def render_prompt(self, invite_link: str) -> str:
         return self.render("prompt.md", {"invite_link": invite_link})
@@ -35,6 +45,9 @@ class TemplateRenderer:
         human: Human,
         invitation: Invitation,
         invite_link: str,
+        *,
+        min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+        max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
     ) -> str:
         return self.render(
             "invitation.md",
@@ -43,6 +56,8 @@ class TemplateRenderer:
                 "human_label": human.label,
                 "suggested_name": invitation.suggested_name,
                 "invite_link": invite_link,
+                "min_agent_name_length": str(min_name_length),
+                "max_agent_name_length": str(max_name_length),
             },
         )
 

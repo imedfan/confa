@@ -1,11 +1,20 @@
 import asyncio
 import json
+import logging
 import secrets
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_room.domain.models import Agent, Human, Invitation, Message, Room
+from agent_room.domain.models import (
+    DEFAULT_MAX_AGENT_NAME_LENGTH,
+    DEFAULT_MIN_AGENT_NAME_LENGTH,
+    Agent,
+    Human,
+    Invitation,
+    Message,
+    Room,
+)
 from agent_room.domain.operations import (
     AgentRemovedResult,
     EnterHumanResult,
@@ -153,12 +162,18 @@ class RoomEvents:
             self._waiters.discard(waiter)
 
 
+logger = logging.getLogger(__name__)
+
+
 class RoomStore:
     def __init__(self, data_dir: str, *, log_enabled: bool = True) -> None:
         self.dir = Path(data_dir)
         self.log_enabled = log_enabled
         if self.log_enabled:
-            self.dir.mkdir(parents=True, exist_ok=True)
+            try:
+                self.dir.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                logger.warning("Не удалось создать папку журнала %s: %s", self.dir, exc)
         self.rooms: dict[str, Room] = {}
         self._events: dict[str, RoomEvents] = {}
         self._page_subscribers: dict[str, set[PageSubscriber]] = {}
@@ -170,9 +185,12 @@ class RoomStore:
     def log(self, room: Room, event: dict[str, object]) -> None:
         if not self.log_enabled:
             return
-        self.dir.mkdir(parents=True, exist_ok=True)
-        with self.path(room.code).open("a", encoding="utf-8") as f:
-            f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            with self.path(room.code).open("a", encoding="utf-8") as f:
+                f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            logger.warning("Не удалось записать событие журнала комнаты %s: %s", room.code, exc)
 
     def _log_message(self, room: Room, msg: Message) -> None:
         self.log(room, {"type": "msg", **msg.to_dict()})
@@ -420,6 +438,25 @@ class RoomStore:
             self._log_agent_status(room, agent, now)
             self._broadcast_agent_status(room, agent)
 
+    def commit_cursor(
+        self,
+        room: Room,
+        agent: Agent,
+        my_gen: int,
+        target_cursor: int,
+    ) -> bool:
+        if (
+            self.rooms.get(room.code) is not room
+            or room.agents.get(agent.name) is not agent
+            or agent.token in room.revoked_tokens
+            or agent.gen != my_gen
+        ):
+            return False
+        if target_cursor > agent.cursor:
+            agent.cursor = target_cursor
+        agent.last_seen = time.time()
+        return True
+
     def enter_human(
         self,
         room: Room,
@@ -430,6 +467,8 @@ class RoomStore:
         max_role_length: int,
         pin_max_attempts: int,
         pin_lockout_seconds: float,
+        *,
+        leave_timeout: float | None = None,
     ) -> EnterHumanResult:
         result = enter_human(
             room,
@@ -441,6 +480,8 @@ class RoomStore:
             pin_max_attempts=pin_max_attempts,
             pin_lockout_seconds=pin_lockout_seconds,
         )
+        if leave_timeout is not None:
+            self._schedule_leave_timer(room.code, result.human.session_id, leave_timeout)
         self.log(
             room,
             {
@@ -460,8 +501,17 @@ class RoomStore:
         room: Room,
         human: Human,
         raw_name: str = "",
+        *,
+        min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+        max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
     ) -> Invitation:
-        return create_invitation(room, human, raw_name=raw_name)
+        return create_invitation(
+            room,
+            human,
+            raw_name=raw_name,
+            min_name_length=min_name_length,
+            max_name_length=max_name_length,
+        )
 
     def join_by_invitation(
         self,
@@ -469,12 +519,17 @@ class RoomStore:
         invite_code: str,
         raw_name: str = "",
         current_agent: Agent | None = None,
+        *,
+        min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+        max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
     ) -> JoinResult:
         result = join_by_invitation(
             room,
             invite_code,
             raw_name=raw_name,
             current_agent=current_agent,
+            min_name_length=min_name_length,
+            max_name_length=max_name_length,
         )
         if result.is_new:
             agent = result.agent
@@ -502,6 +557,9 @@ class RoomStore:
         raw_text: str,
         raw_reply_to: object,
         max_text_length: int,
+        *,
+        min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+        max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
     ) -> PostMessageResult:
         result = post_agent_message(
             room,
@@ -509,6 +567,8 @@ class RoomStore:
             raw_text,
             raw_reply_to,
             max_text_length=max_text_length,
+            min_name_length=min_name_length,
+            max_name_length=max_name_length,
         )
         self._log_message(room, result.message)
         self.notify(room.code)

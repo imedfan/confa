@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from agent_room.domain.models import DEFAULT_MAX_AGENT_NAME_LENGTH, DEFAULT_MIN_AGENT_NAME_LENGTH
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -9,6 +11,8 @@ class Settings:
     data_dir: str = "room-data"
     log_enabled: bool = True
     max_text_length: int = 8000
+    min_agent_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH
+    max_agent_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH
     max_human_name_length: int = 60
     max_human_role_length: int = 60
     pin_max_attempts: int = 5

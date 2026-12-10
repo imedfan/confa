@@ -3,8 +3,17 @@ import time
 from dataclasses import dataclass, field
 from typing import Self
 
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
-MENTION_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]{1,47})", re.IGNORECASE)
+DEFAULT_MIN_AGENT_NAME_LENGTH = 2
+DEFAULT_MAX_AGENT_NAME_LENGTH = 48
+_MIN_TAIL = DEFAULT_MIN_AGENT_NAME_LENGTH - 1
+_MAX_TAIL = DEFAULT_MAX_AGENT_NAME_LENGTH - 1
+AGENT_NAME_CHARS_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+MENTION_TOKEN_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]*)", re.IGNORECASE)
+NAME_RE = re.compile(rf"^[a-z0-9][a-z0-9-]{{{_MIN_TAIL},{_MAX_TAIL}}}$")
+MENTION_RE = re.compile(
+    rf"(?<![\w@])@([a-z0-9][a-z0-9_-]{{{_MIN_TAIL},{_MAX_TAIL}}})",
+    re.IGNORECASE,
+)
 RESERVED_NAMES = frozenset({"all", "system"})
 STATUS_LISTENING = "слушает"
 STATUS_BUSY = "занят"

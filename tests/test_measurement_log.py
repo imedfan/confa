@@ -1,11 +1,18 @@
+import copy
+import io
 import json
+import logging
+import logging.config
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from agent_room import Settings
 from agent_room.__main__ import build_settings, parse_args
+from agent_room.__main__ import main as run_main
 from tests.conftest import (
     create_room_json,
     enter_human,
@@ -318,3 +325,164 @@ def test_restart_does_not_restore_rooms_while_journal_files_remain(
 
     assert log_file.is_file()
     assert log_file.read_text(encoding="utf-8") == saved_before_restart
+
+
+def test_uvicorn_launch_log_config_strips_websocket_query_token(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    for cli_args in (
+        ["--data", str(tmp_path / "room-data")],
+        ["--no-log", "--data", str(tmp_path / "room-data-nolog")],
+    ):
+        captured: dict[str, object] = {}
+
+        def fake_uvicorn_run(
+            app: object,
+            *,
+            _captured: dict[str, object] = captured,
+            **kwargs: object,
+        ) -> None:
+            _captured["app"] = app
+            _captured.update(kwargs)
+
+        monkeypatch.setattr("agent_room.__main__.uvicorn.run", fake_uvicorn_run)
+        run_main(cli_args)
+
+        log_config = captured.get("log_config")
+        assert isinstance(log_config, dict), "expected explicit log_config in uvicorn.run"
+
+        stream = io.StringIO()
+        test_config = copy.deepcopy(log_config)
+        test_config["handlers"]["default"]["stream"] = stream
+        logging.config.dictConfig(test_config)
+
+        ws_logger = logging.getLogger("uvicorn.error")
+        secret_token = "tok_super_secret_value_123"
+        ws_logger.info(
+            '%s - "WebSocket %s" [accepted]',
+            "127.0.0.1:54321",
+            f"/r/abc123/agent/ws?token={secret_token}&settle=0",
+        )
+        ws_logger.info(
+            '%s - "WebSocket %s" 403',
+            "127.0.0.1:54321",
+            f"/r/abc123/agent/ws?token={secret_token}",
+        )
+        ws_logger.info("Started server process [12345]")
+
+        output = stream.getvalue()
+        assert secret_token not in output
+        assert "token=" not in output
+        assert "settle=" not in output
+        assert '"/r/abc123/agent/ws"' not in output
+        assert '"WebSocket /r/abc123/agent/ws" [accepted]' in output
+        assert '"WebSocket /r/abc123/agent/ws" 403' in output
+        assert "Started server process [12345]" in output
+
+
+def test_measurement_log_io_failure_does_not_break_room_operations(
+    make_app,
+    tmp_path: Path,
+) -> None:
+    blocked_path = tmp_path / "blocked-log-dir"
+    blocked_path.write_text("file blocking directory creation", encoding="utf-8")
+
+    app = make_app(data_dir=str(blocked_path), log_enabled=True, default_settle=0.0)
+    with TestClient(app) as c1, TestClient(app) as c2:
+        created = create_room_json(c1)
+        code, pin = created["code"], created["pin"]
+
+        e1 = enter_human(c1, code, pin, name="Артём", role="бэк")
+        assert e1.status_code == 200
+        s1 = e1.cookies.get("room_session")
+        assert s1
+        inv_fox = issue_invite(c1, code, name="fox")
+        status, _, tok_fox = join_via_invite(c1, inv_fox["link"])
+        assert status == 200 and tok_fox is not None
+
+        assert enter_human(c2, code, pin, name="Ольга", role="фронт").status_code == 200
+        inv_owl = issue_invite(c2, code, name="owl")
+        status, _, tok_owl = join_via_invite(c2, inv_owl["link"])
+        assert status == 200 and tok_owl is not None
+
+        c1.cookies.clear()
+        hdr1 = {"cookie": f"room_session={s1}"}
+        auth_fox = {"Authorization": f"Bearer {tok_fox}"}
+        auth_owl = {"Authorization": f"Bearer {tok_owl}"}
+
+        with c1.websocket_connect(f"/r/{code}/ws", headers=hdr1) as page_ws:
+            assert page_ws.receive_json()["type"] == "snapshot"
+
+            with c2.websocket_connect(f"/r/{code}/agent/ws?token={tok_owl}&settle=0") as ws_owl:
+                ev_on = page_ws.receive_json()
+                assert ev_on == {
+                    "type": "agent_status",
+                    "agent": "owl",
+                    "listening": True,
+                    "status": "слушает",
+                }
+
+                post_resp = c1.post(
+                    f"/r/{code}/msg",
+                    headers=auth_fox,
+                    content="@owl журнал недоступен".encode(),
+                )
+                assert post_resp.status_code == 200
+
+                ev_msg = page_ws.receive_json()
+                assert ev_msg["type"] == "message"
+                assert ev_msg["message"]["text"] == "@owl журнал недоступен"
+
+                delivered = ws_owl.receive_text()
+                assert "@owl журнал недоступен" in delivered
+
+            ev_off = page_ws.receive_json()
+            assert ev_off == {
+                "type": "agent_status",
+                "agent": "owl",
+                "listening": False,
+                "status": "занят",
+            }
+            assert "Статус: занят\n" in c2.get(f"/r/{code}/me", headers=auth_owl).text
+
+            assert c2.post(f"/r/{code}/exit").status_code == 200
+            # Drain members + message events from Olga exiting
+            drained = {page_ws.receive_json()["type"], page_ws.receive_json()["type"]}
+            assert drained == {"members", "message"}
+
+            last_exit = c1.post(f"/r/{code}/exit", headers=hdr1)
+            assert last_exit.status_code == 200
+            assert last_exit.json()["room_closed"] is True
+            with pytest.raises(WebSocketDisconnect) as exc_closed:
+                page_ws.receive_json()
+            assert exc_closed.value.code == 4404
+
+        assert c1.get(f"/r/{code}").status_code == 404
+        assert c1.get(f"/r/{code}/me", headers=auth_fox).status_code == 404
+
+    # Also verify mid-session failure when the room's log file becomes unwritable
+    mid_dir = tmp_path / "mid-session-dir"
+    app2 = make_app(data_dir=str(mid_dir), log_enabled=True, default_settle=0.0)
+    with TestClient(app2) as c1:
+        created = create_room_json(c1)
+        code, pin = created["code"], created["pin"]
+        assert enter_human(c1, code, pin, name="Артём", role="бэк").status_code == 200
+        inv = issue_invite(c1, code, name="fox")
+        status, _, tok_fox = join_via_invite(c1, inv["link"])
+        assert status == 200 and tok_fox is not None
+
+        log_file = mid_dir / f"{code}.jsonl"
+        log_file.unlink()
+        log_file.mkdir()
+
+        post_resp = c1.post(
+            f"/r/{code}/msg",
+            headers={"Authorization": f"Bearer {tok_fox}"},
+            content="после сбоя файла".encode(),
+        )
+        assert post_resp.status_code == 200
+        exit_resp = c1.post(f"/r/{code}/exit")
+        assert exit_resp.status_code == 200
+        assert exit_resp.json()["room_closed"] is True
+        assert c1.get(f"/r/{code}").status_code == 404

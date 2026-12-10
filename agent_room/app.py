@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from types import MappingProxyType
 
 from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -10,6 +11,16 @@ from agent_room.api.common import STATIC_DIR, text_response
 from agent_room.rendering import TemplateRenderer
 from agent_room.settings import Settings
 from agent_room.store import RoomStore
+
+_HTTP_ERROR_TEXTS = MappingProxyType(
+    {
+        400: "Некорректный запрос.",
+        401: "Нужна авторизация.",
+        403: "Доступ запрещён.",
+        404: "Маршрут не найден.",
+        405: "Метод не поддерживается.",
+    }
+)
 
 
 @asynccontextmanager
@@ -30,8 +41,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(_request: Request, exc: StarletteHTTPException) -> Response:
-        if exc.status_code == 404:
-            return text_response("not found\n", status_code=404)
-        return text_response(f"{exc.detail}\n", status_code=exc.status_code)
+        extra_headers = dict(exc.headers) if exc.headers else None
+        message = _HTTP_ERROR_TEXTS.get(exc.status_code) or f"Ошибка HTTP {exc.status_code}."
+        return text_response(
+            f"{message}\n",
+            status_code=exc.status_code,
+            extra_headers=extra_headers,
+        )
 
     return app

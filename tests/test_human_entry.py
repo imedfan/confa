@@ -259,3 +259,23 @@ def test_human_entry_in_history_without_all_does_not_wake_agent(make_app) -> Non
             assert tricky_msgs[0]["mentions"] == []
 
     asyncio.run(scenario())
+
+
+def test_non_ascii_pin_returns_403_and_counts_toward_lockout(make_app) -> None:
+    app = make_app(pin_max_attempts=2, pin_lockout_seconds=0.1)
+    with TestClient(app) as client:
+        created = create_room_json(client)
+        code, pin = created["code"], created["pin"]
+
+        cyrillic = enter_human(client, code, "абвг", name="Ольга", role="фронт")
+        assert cyrillic.status_code == 403
+        assert "room_session" not in cyrillic.cookies
+
+        emoji = enter_human(client, code, "🔑123", name="Ольга", role="фронт")
+        assert emoji.status_code == 403
+        assert "room_session" not in emoji.cookies
+
+        locked = enter_human(client, code, pin, name="Ольга", role="фронт")
+        assert locked.status_code == 429
+        assert "retry-after" in locked.headers
+        assert "room_session" not in locked.cookies
