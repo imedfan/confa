@@ -25,8 +25,13 @@ from agent_room.domain.operations import (
     suggest_agent_name,
 )
 
+WS_CLOSE_BAD_REQUEST = 4400
 WS_CLOSE_UNAUTHORIZED = 4401
 WS_CLOSE_ROOM_NOT_FOUND = 4404
+WS_CLOSE_SUPERSEDED = 4409
+WS_CLOSE_AGENT_LEFT = 4410
+WS_CLOSE_AGENT_DISCONNECTED = 4411
+WS_CLOSE_HUMAN_LEFT = 4412
 
 
 def human_payload(human: Human, agent_name: str | None = None) -> dict[str, object]:

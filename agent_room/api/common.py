@@ -114,7 +114,8 @@ def revoked_reason_from_request(request: Request, room: Room) -> str | None:
     token = bearer_token(request)
     if not token:
         return None
-    return room.revoked_tokens.get(token)
+    revoked = room.revoked_tokens.get(token)
+    return revoked.reason if revoked is not None else None
 
 
 def human_from_request(request: HTTPConnection, room: Room) -> Human | None:

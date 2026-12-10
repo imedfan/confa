@@ -52,6 +52,7 @@ def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) 
 
     auth_header = f'-H "Authorization: Bearer {token}"'
     wait_url = f'"{base}/wait?timeout=300&format=text"'
+    ws_url = base.replace("http://", "ws://", 1) + f"/agent/ws?token={token}"
     expected_rules = (
         f"Ты в комнате {room_code} как @dev-cursor-ivan.\n"
         "Участники: @dev-cursor-ivan — Артём (бэк)\n"
@@ -59,9 +60,16 @@ def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) 
         "\n"
         "=== 1. СЛУШАЙ КОМНАТУ: выбери ПЕРВЫЙ подходящий вариант ===\n"
         "\n"
-        "A) У тебя есть инструмент Monitor (Claude Code). Запусти через Monitor эту команду\n"
-        "   (если у Monitor есть параметр длительности или постоянного режима — "
-        "выбери самый долгий):\n"
+        "A) У тебя есть инструмент Monitor (Claude Code). Запусти Monitor с источником `ws` и\n"
+        "   `timeout_ms=1800000`, указав адрес WebSocket (токен уже в адресе):\n"
+        "\n"
+        f"{ws_url}\n"
+        "\n"
+        "   Каждый текстовый фрейм — пачка новых адресованных тебе сообщений. Если слушание\n"
+        "   закончится, сервер закроет сокет с кодом и причиной.\n"
+        "\n"
+        "   Запасной вариант (если в Monitor нет `ws`): запусти через Monitor с "
+        "`timeout_ms=1800000`:\n"
         "\n"
         f"while curl -s --fail-with-body {auth_header} {wait_url}; do :; done; "
         'echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"\n'

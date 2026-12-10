@@ -6,6 +6,16 @@ from agent_room.domain.models import Agent, Human, Invitation, Room
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
 
+def _agent_ws_url(base: str, token: str) -> str:
+    if base.startswith("https://"):
+        ws_base = "wss://" + base[len("https://") :]
+    elif base.startswith("http://"):
+        ws_base = "ws://" + base[len("http://") :]
+    else:
+        ws_base = base
+    return f"{ws_base}/agent/ws?token={token}"
+
+
 class TemplateRenderer:
     def __init__(self, templates_dir: Path = TEMPLATES_DIR) -> None:
         self._templates_dir = templates_dir
@@ -55,6 +65,7 @@ class TemplateRenderer:
     def render_cheat_sheet(self, room: Room, agent: Agent, base: str) -> str:
         auth_header = f'-H "Authorization: Bearer {agent.token}"'
         wait_url = f'"{base}/wait?timeout=300&format=text"'
+        ws_url = _agent_ws_url(base, agent.token)
         return self.render(
             "cheat_sheet.md",
             {
@@ -64,6 +75,7 @@ class TemplateRenderer:
                 "token": agent.token,
                 "auth_header": auth_header,
                 "wait_url": wait_url,
+                "ws_url": ws_url,
                 "base": base,
             },
         )

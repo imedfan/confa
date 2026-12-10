@@ -8,6 +8,9 @@ MENTION_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]{1,47})", re.IGNORECASE)
 RESERVED_NAMES = frozenset({"all", "system"})
 STATUS_LISTENING = "слушает"
 STATUS_BUSY = "занят"
+REVOKED_AGENT_LEFT = "agent_left"
+REVOKED_AGENT_DISCONNECTED = "agent_disconnected"
+REVOKED_HUMAN_LEFT = "human_left"
 ANIMAL_NAMES: tuple[str, ...] = (
     "fox",
     "owl",
@@ -124,6 +127,12 @@ class Message:
         )
 
 
+@dataclass(frozen=True)
+class RevokedToken:
+    kind: str
+    reason: str
+
+
 @dataclass
 class Room:
     code: str
@@ -135,7 +144,7 @@ class Room:
     by_token: dict[str, str] = field(default_factory=dict)
     invitations: dict[str, Invitation] = field(default_factory=dict)
     used_agent_names: set[str] = field(default_factory=set)
-    revoked_tokens: dict[str, str] = field(default_factory=dict)
+    revoked_tokens: dict[str, RevokedToken] = field(default_factory=dict)
     paused: bool = False
     failed_pin_attempts: int = 0
     pin_locked_until: float = 0.0

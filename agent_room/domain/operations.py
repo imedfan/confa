@@ -7,10 +7,14 @@ from agent_room.domain.models import (
     ANIMAL_NAMES,
     NAME_RE,
     RESERVED_NAMES,
+    REVOKED_AGENT_DISCONNECTED,
+    REVOKED_AGENT_LEFT,
+    REVOKED_HUMAN_LEFT,
     Agent,
     Human,
     Invitation,
     Message,
+    RevokedToken,
     Room,
     new_agent,
 )
@@ -449,6 +453,7 @@ def set_paused(room: Room, paused: bool, ts: float | None = None) -> PauseResult
 def _remove_agent(
     room: Room,
     agent: Agent,
+    kind: str,
     reason: str,
     announcement: str,
     ts: float | None = None,
@@ -457,7 +462,7 @@ def _remove_agent(
     room.agents.pop(agent.name, None)
     room.by_token.pop(agent.token, None)
     room.used_agent_names.add(agent.name)
-    room.revoked_tokens[agent.token] = reason
+    room.revoked_tokens[agent.token] = RevokedToken(kind=kind, reason=reason)
     sys_msg = append_message(
         room,
         "system",
@@ -481,6 +486,7 @@ def leave_agent(
     return _remove_agent(
         room,
         agent,
+        kind=REVOKED_AGENT_LEFT,
         reason="Ты вышел из комнаты.",
         announcement=f"@{agent.name} вышел",
         ts=ts,
@@ -500,6 +506,7 @@ def disconnect_agent(
     return _remove_agent(
         room,
         agent,
+        kind=REVOKED_AGENT_DISCONNECTED,
         reason=f"Тебя отключил {human.label}.",
         announcement=f"@{agent.name} отключён: {human.label}",
         ts=ts,
@@ -518,6 +525,7 @@ def leave_human(
         removed = _remove_agent(
             room,
             agent,
+            kind=REVOKED_HUMAN_LEFT,
             reason="Твой человек вышел из комнаты.",
             announcement=f"@{agent.name} вышел: {human.label} покинул комнату",
             ts=now,

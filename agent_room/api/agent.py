@@ -3,7 +3,7 @@ import contextlib
 import math
 import time
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 from starlette.requests import ClientDisconnect
 
 from agent_room.api.common import (
@@ -25,7 +25,14 @@ from agent_room.domain.delivery import (
     format_message_line,
     pending_messages,
 )
-from agent_room.domain.models import Agent, Message, Room
+from agent_room.domain.models import (
+    REVOKED_AGENT_DISCONNECTED,
+    REVOKED_AGENT_LEFT,
+    REVOKED_HUMAN_LEFT,
+    Agent,
+    Message,
+    Room,
+)
 from agent_room.domain.operations import (
     CannotRenameAgentError,
     EmptyMessageError,
@@ -41,6 +48,16 @@ from agent_room.domain.operations import (
     NameTakenError,
     RoomPausedError,
     inspect_invitation,
+)
+from agent_room.store import (
+    WS_CLOSE_AGENT_DISCONNECTED,
+    WS_CLOSE_AGENT_LEFT,
+    WS_CLOSE_BAD_REQUEST,
+    WS_CLOSE_HUMAN_LEFT,
+    WS_CLOSE_ROOM_NOT_FOUND,
+    WS_CLOSE_SUPERSEDED,
+    WS_CLOSE_UNAUTHORIZED,
+    RoomStore,
 )
 
 router = APIRouter()
@@ -65,6 +82,116 @@ INVITE_EXPIRED_TEXT = (
 )
 ROOM_PAUSED_TEXT = "Комната на паузе: не пиши сюда, скажи об этом своему человеку.\n"
 SUPERSEDED_TEXT = "Запущен другой слушатель этого агента; этот остановлен.\n"
+WS_AUTH_REQUIRED_REASON = "Нужен действующий токен агента."
+WS_CLOSE_REASON_MAX_BYTES = 123
+
+
+def _truncate_ws_reason(reason: str, max_bytes: int = WS_CLOSE_REASON_MAX_BYTES) -> str:
+    encoded = reason.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return reason
+    ellipsis = "…"
+    limit = max_bytes - len(ellipsis.encode("utf-8"))
+    trimmed = encoded[:limit].decode("utf-8", errors="ignore").rstrip()
+    return trimmed + ellipsis
+
+
+def _revoked_close_code(kind: str) -> int:
+    if kind == REVOKED_AGENT_LEFT:
+        return WS_CLOSE_AGENT_LEFT
+    if kind == REVOKED_AGENT_DISCONNECTED:
+        return WS_CLOSE_AGENT_DISCONNECTED
+    if kind == REVOKED_HUMAN_LEFT:
+        return WS_CLOSE_HUMAN_LEFT
+    return WS_CLOSE_AGENT_LEFT
+
+
+def _agent_ws_termination(
+    store: RoomStore,
+    room: Room,
+    agent: Agent,
+    my_gen: int,
+) -> tuple[int, str] | None:
+    revoked = room.revoked_tokens.get(agent.token)
+    if revoked is not None:
+        return _revoked_close_code(revoked.kind), _truncate_ws_reason(revoked.reason)
+    if store.get(room.code) is not room:
+        return WS_CLOSE_ROOM_NOT_FOUND, _truncate_ws_reason(ROOM_NOT_FOUND_TEXT.strip())
+    if agent.gen != my_gen:
+        return WS_CLOSE_SUPERSEDED, _truncate_ws_reason(SUPERSEDED_TEXT.strip())
+    return None
+
+
+async def _wait_ws_disconnect(websocket: WebSocket) -> None:
+    try:
+        while True:
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                return
+    except WebSocketDisconnect:
+        return
+
+
+async def _deliver_agent_ws(
+    websocket: WebSocket,
+    store: RoomStore,
+    room: Room,
+    agent: Agent,
+    my_gen: int,
+    *,
+    settle: float,
+    settle_cap_multiplier: float,
+    include_all: bool,
+) -> None:
+    events = store.events(room.code)
+    try:
+        while True:
+            ver = events.version
+            term = _agent_ws_termination(store, room, agent, my_gen)
+            if term is not None:
+                await websocket.close(code=term[0], reason=term[1])
+                return
+
+            batch = pending_messages(room, agent, include_all=include_all)
+            if not batch:
+                await events.wait_change(ver)
+                continue
+
+            if settle > 0:
+                cap = time.monotonic() + settle * settle_cap_multiplier
+                seen = len(room.messages)
+                quiet_until = time.monotonic() + settle
+                while True:
+                    settle_ver = events.version
+                    term = _agent_ws_termination(store, room, agent, my_gen)
+                    if term is not None:
+                        await websocket.close(code=term[0], reason=term[1])
+                        return
+                    if len(room.messages) != seen:
+                        seen = len(room.messages)
+                        quiet_until = time.monotonic() + settle
+                    end = min(quiet_until, cap)
+                    now = time.monotonic()
+                    if now >= end:
+                        break
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(end - now):
+                            await events.wait_change(settle_ver)
+
+            term = _agent_ws_termination(store, room, agent, my_gen)
+            if term is not None:
+                await websocket.close(code=term[0], reason=term[1])
+                return
+
+            target_cursor = len(room.messages)
+            batch = pending_messages(room, agent, include_all=include_all)
+            if batch:
+                payload = "\n".join(format_message_line(room, msg) for msg in batch)
+                await websocket.send_text(payload)
+                agent.cursor = target_cursor
+                agent.last_seen = time.time()
+    except (WebSocketDisconnect, RuntimeError):
+        return
 
 
 def _resolve_agent(
@@ -244,9 +371,9 @@ async def wait_room(room_code: str, request: Request) -> Response:
     except ClientDisconnect:
         return Response(status_code=204)
 
-    revoked_reason = room.revoked_tokens.get(agent.token)
-    if revoked_reason is not None:
-        return text_response(f"{revoked_reason}\n", status_code=410)
+    revoked = room.revoked_tokens.get(agent.token)
+    if revoked is not None:
+        return text_response(f"{revoked.reason}\n", status_code=410)
 
     events = store.events(room.code)
     poll_interval = settings.disconnect_poll_interval
@@ -254,13 +381,15 @@ async def wait_room(room_code: str, request: Request) -> Response:
     my_gen = store.begin_listening(room, agent)
 
     status = "timeout"
+    revoked_reason: str | None = None
     batch: list[Message] = []
     try:
         deadline = time.monotonic() + timeout
         while True:
             ver = events.version
-            revoked_reason = room.revoked_tokens.get(agent.token)
-            if revoked_reason is not None:
+            revoked = room.revoked_tokens.get(agent.token)
+            if revoked is not None:
+                revoked_reason = revoked.reason
                 status = "revoked"
                 break
             if agent.gen != my_gen:
@@ -286,8 +415,9 @@ async def wait_room(room_code: str, request: Request) -> Response:
             quiet_until = time.monotonic() + settle
             while True:
                 ver = events.version
-                revoked_reason = room.revoked_tokens.get(agent.token)
-                if revoked_reason is not None:
+                revoked = room.revoked_tokens.get(agent.token)
+                if revoked is not None:
+                    revoked_reason = revoked.reason
                     status = "revoked"
                     break
                 if agent.gen != my_gen:
@@ -308,8 +438,9 @@ async def wait_room(room_code: str, request: Request) -> Response:
                         await events.wait_change(ver)
 
         if status == "ok":
-            revoked_reason = room.revoked_tokens.get(agent.token)
-            if revoked_reason is not None:
+            revoked = room.revoked_tokens.get(agent.token)
+            if revoked is not None:
+                revoked_reason = revoked.reason
                 status = "revoked"
             elif await request.is_disconnected():
                 status = "gone"
@@ -329,6 +460,84 @@ async def wait_room(room_code: str, request: Request) -> Response:
         lines = [format_message_line(room, msg) for msg in batch]
         return text_response("".join(f"{line}\n" for line in lines))
     return json_response({"messages": [msg.to_dict() for msg in batch]})
+
+
+@router.websocket("/r/{room_code}/agent/ws")
+async def agent_ws(room_code: str, websocket: WebSocket) -> None:
+    await websocket.accept()
+    store = get_store(websocket)
+    room = store.get(room_code)
+    if room is None:
+        await websocket.close(
+            code=WS_CLOSE_ROOM_NOT_FOUND,
+            reason=_truncate_ws_reason(ROOM_NOT_FOUND_TEXT.strip()),
+        )
+        return
+
+    token = (websocket.query_params.get("token") or "").strip()
+    agent_name = room.by_token.get(token) if token else None
+    agent = room.agents.get(agent_name) if agent_name else None
+    if agent is None:
+        revoked = room.revoked_tokens.get(token) if token else None
+        if revoked is not None:
+            await websocket.close(
+                code=_revoked_close_code(revoked.kind),
+                reason=_truncate_ws_reason(revoked.reason),
+            )
+            return
+        await websocket.close(
+            code=WS_CLOSE_UNAUTHORIZED,
+            reason=_truncate_ws_reason(WS_AUTH_REQUIRED_REASON),
+        )
+        return
+
+    settings = get_settings(websocket)
+    try:
+        raw_settle = float(websocket.query_params.get("settle", settings.default_settle))
+        if not math.isfinite(raw_settle):
+            raise ValueError
+    except ValueError:
+        await websocket.close(
+            code=WS_CLOSE_BAD_REQUEST,
+            reason="settle — число в секундах.",
+        )
+        return
+
+    settle = max(0.0, min(raw_settle, settings.max_settle))
+    include_all = websocket.query_params.get("all") in ("1", "true", "yes")
+
+    my_gen = store.begin_listening(room, agent)
+    try:
+        disconnect_task = asyncio.create_task(_wait_ws_disconnect(websocket))
+        delivery_task = asyncio.create_task(
+            _deliver_agent_ws(
+                websocket,
+                store,
+                room,
+                agent,
+                my_gen,
+                settle=settle,
+                settle_cap_multiplier=settings.settle_cap_multiplier,
+                include_all=include_all,
+            )
+        )
+        done, pending = await asyncio.wait(
+            {disconnect_task, delivery_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        for task in done:
+            exc = task.exception()
+            if exc is not None and not isinstance(exc, WebSocketDisconnect | RuntimeError):
+                raise exc
+    except (WebSocketDisconnect, RuntimeError):
+        return
+    finally:
+        store.end_listening(room, agent)
 
 
 @router.post("/r/{room_code}/msg")
