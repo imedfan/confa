@@ -121,6 +121,8 @@ async def enter_room(room_code: str, request: Request) -> Response:
             pin_max_attempts=settings.pin_max_attempts,
             pin_lockout_seconds=settings.pin_lockout_seconds,
             leave_timeout=settings.human_leave_timeout,
+            raw_agent_client=form.get("agent") or "",
+            max_agent_client_length=settings.max_agent_client_length,
         )
     except PinLockedError as exc:
         retry_after = max(1, math.ceil(exc.retry_after))
@@ -139,6 +141,7 @@ async def enter_room(room_code: str, request: Request) -> Response:
             "human": {
                 "name": result.human.name,
                 "role": result.human.role,
+                "agent_client": result.human.agent_client,
                 "label": result.human.label,
             }
         }

@@ -28,10 +28,18 @@
     <h3>Войти в комнату</h3>
     <form id="creator-enter-form">
       <label for="creator-name">Имя</label>
-      <input id="creator-name" name="name" placeholder="Артём" autocomplete="name">
+      <input id="creator-name" name="name" autocomplete="name">
       <label for="creator-role">Роль</label>
-      <input id="creator-role" name="role" placeholder="бэк">
+      <input id="creator-role" name="role">
       <small>Укажите имя, роль или оба сразу.</small>
+      <label for="creator-agent-client">Агент</label>
+      <input id="creator-agent-client" name="agent" list="agent-clients">
+      <datalist id="agent-clients">
+        <option value="claude">
+        <option value="cursor">
+        <option value="codex">
+      </datalist>
+      <small>Каким клиентом будет ваш агент — например, claude, cursor или codex. Можно не указывать.</small>
       <div id="enter-error" class="error" hidden></div>
       <button type="submit">Войти в комнату</button>
     </form>

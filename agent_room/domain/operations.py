@@ -269,6 +269,8 @@ def enter_human(
     pin_lockout_seconds: float,
     now_monotonic: float | None = None,
     ts: float | None = None,
+    raw_agent_client: str = "",
+    max_agent_client_length: int = 40,
 ) -> EnterHumanResult:
     mono = now_monotonic if now_monotonic is not None else time.monotonic()
     if mono < room.pin_locked_until:
@@ -284,6 +286,7 @@ def enter_human(
 
     name = " ".join(raw_name.split())[:max_name_length]
     role = " ".join(raw_role.split())[:max_role_length]
+    agent_client = " ".join(raw_agent_client.split())[:max_agent_client_length]
     if not name and not role:
         raise EmptyHumanIdentityError
 
@@ -294,6 +297,7 @@ def enter_human(
         name=name,
         role=role,
         joined=now,
+        agent_client=agent_client,
     )
     room.humans[human.session_id] = human
     sys_msg = append_message(
@@ -418,7 +422,7 @@ def join_by_invitation(
         name=name,
         token=secrets.token_urlsafe(18),
         human_session_id=human.session_id,
-        human_label=human.label,
+        human_label=human.agent_owner_label,
         ts=now,
     )
     room.agents[name] = agent
@@ -430,7 +434,7 @@ def join_by_invitation(
         room,
         "system",
         "system",
-        f"@{name} вошёл — {human.label}",
+        f"@{name} вошёл — {human.agent_owner_label}",
         mentions=["all"],
         ts=now,
     )
@@ -498,7 +502,7 @@ def set_paused(room: Room, paused: bool, ts: float | None = None) -> PauseResult
             room,
             "system",
             "system",
-            "Комната на паузе: не пишите сюда, пока не продолжат",
+            "Комната на паузе",
             mentions=["all"],
             ts=now,
         )
@@ -507,8 +511,7 @@ def set_paused(room: Room, paused: bool, ts: float | None = None) -> PauseResult
             room,
             "system",
             "system",
-            "Комната снова активна. Сам разговор не возобновляй: "
-            "жди задания от своего человека или вопроса к тебе",
+            "Комната снова активна",
             mentions=["all"],
             ts=now,
         )

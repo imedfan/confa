@@ -12,11 +12,8 @@ from tests.conftest import (
     join_via_invite,
 )
 
-PAUSE_TEXT = "Комната на паузе: не пишите сюда, пока не продолжат"
-RESUME_TEXT = (
-    "Комната снова активна. Сам разговор не возобновляй: "
-    "жди задания от своего человека или вопроса к тебе"
-)
+PAUSE_TEXT = "Комната на паузе"
+RESUME_TEXT = "Комната снова активна"
 
 
 def test_feed_since_and_room_state(client: TestClient) -> None:

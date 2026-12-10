@@ -12,10 +12,18 @@
     <label for="pin">PIN (4 цифры)</label>
     <input id="pin" name="pin" inputmode="numeric" maxlength="4" autocomplete="one-time-code" required>
     <label for="name">Имя</label>
-    <input id="name" name="name" placeholder="Ольга" autocomplete="name">
+    <input id="name" name="name" autocomplete="name">
     <label for="role">Роль</label>
-    <input id="role" name="role" placeholder="фронт">
+    <input id="role" name="role">
     <small>Укажите имя, роль или оба сразу.</small>
+    <label for="agent-client">Агент</label>
+    <input id="agent-client" name="agent" list="agent-clients">
+    <datalist id="agent-clients">
+      <option value="claude">
+      <option value="cursor">
+      <option value="codex">
+    </datalist>
+    <small>Каким клиентом будет ваш агент — например, claude, cursor или codex. Можно не указывать.</small>
     <div id="entry-error" class="error" hidden></div>
     <button type="submit">Войти</button>
   </form>

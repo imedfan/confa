@@ -50,11 +50,12 @@ $('creator-enter-form').onsubmit = async e => {
   errEl.hidden = true;
   const name = $('creator-name').value;
   const role = $('creator-role').value;
+  const agent = $('creator-agent-client').value;
   try {
     const resp = await fetch('/r/' + encodeURIComponent(createdRoom.code) + '/enter', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: createdRoom.pin, name, role }),
+      body: JSON.stringify({ pin: createdRoom.pin, name, role, agent }),
     });
     const data = await resp.json();
     if (!resp.ok) {

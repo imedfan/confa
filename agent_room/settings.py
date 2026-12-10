@@ -15,6 +15,7 @@ class Settings:
     max_agent_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH
     max_human_name_length: int = 60
     max_human_role_length: int = 60
+    max_agent_client_length: int = 40
     pin_max_attempts: int = 5
     pin_lockout_seconds: float = 60.0
     default_wait_timeout: float = 30.0

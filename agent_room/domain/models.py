@@ -60,12 +60,17 @@ class Human:
     name: str
     role: str
     joined: float
+    agent_client: str = ""
 
     @property
     def label(self) -> str:
         if self.name and self.role:
             return f"{self.name} ({self.role})"
         return self.name or self.role
+
+    @property
+    def agent_owner_label(self) -> str:
+        return f"{self.agent_client} — {self.label}" if self.agent_client else self.label
 
 
 @dataclass

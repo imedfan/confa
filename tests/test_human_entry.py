@@ -4,7 +4,14 @@ import time
 import httpx
 from fastapi.testclient import TestClient
 
-from tests.conftest import TOKEN_RE, create_room_json, enter_human, invite_path_from_url
+from tests.conftest import (
+    TOKEN_RE,
+    create_room_json,
+    enter_human,
+    invite_path_from_url,
+    issue_invite,
+    join_via_invite,
+)
 
 HTML_HEADERS = {"Accept": "text/html,application/xhtml+xml"}
 
@@ -30,7 +37,7 @@ def test_enter_with_pin_sets_cookie_and_refresh_skips_pin(make_app) -> None:
         resp = enter_human(client, code, pin, name="Артём", role="бэк")
         assert resp.status_code == 200
         assert resp.json() == {
-            "human": {"name": "Артём", "role": "бэк", "label": "Артём (бэк)"},
+            "human": {"name": "Артём", "role": "бэк", "agent_client": "", "label": "Артём (бэк)"},
         }
         session_cookie = resp.cookies.get("room_session")
         assert session_cookie
@@ -279,3 +286,36 @@ def test_non_ascii_pin_returns_403_and_counts_toward_lockout(make_app) -> None:
         assert locked.status_code == 429
         assert "retry-after" in locked.headers
         assert "room_session" not in locked.cookies
+
+
+def test_agent_client_from_entry_is_shown_next_to_agent_everywhere(make_app) -> None:
+    app = make_app(default_settle=0.0)
+    with TestClient(app) as c1, TestClient(app) as c2:
+        created = create_room_json(c1)
+        code, pin = created["code"], created["pin"]
+        entered = c1.post(
+            f"/r/{code}/enter",
+            json={"pin": pin, "name": "Коля", "role": "фронт", "agent": "  cursor "},
+        )
+        assert entered.json()["human"]["agent_client"] == "cursor"
+        _, _, tok_owl = join_via_invite(c1, issue_invite(c1, code, name="owl")["link"])
+        assert enter_human(c2, code, pin, name="Артём", role="бэк").status_code == 200
+        _, _, tok_fox = join_via_invite(c2, issue_invite(c2, code, name="fox")["link"])
+        auth_owl = {"Authorization": f"Bearer {tok_owl}"}
+        auth_fox = {"Authorization": f"Bearer {tok_fox}"}
+        c2.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_fox)
+
+        history = c1.get(f"/r/{code}/history?format=text", headers=auth_owl).text
+        assert "@owl вошёл — cursor — Коля (фронт)" in history
+        assert "@fox вошёл — Артём (бэк)" in history
+
+        members = c1.get(f"/r/{code}/members", headers=auth_owl).text
+        assert "@owl — cursor — Коля (фронт) — " in members
+        assert "@fox — Артём (бэк) — " in members
+
+        c1.post(f"/r/{code}/msg", headers=auth_owl, content="@fox привет".encode())
+        waited = c2.get(f"/r/{code}/wait?timeout=0&settle=0&format=text", headers=auth_fox)
+        assert "@owl — cursor — Коля (фронт): @fox привет" in waited.text
+
+        feed_agents = c2.get(f"/r/{code}/feed").json()["agents"]
+        assert {a["name"]: a["human"] for a in feed_agents}["owl"] == "cursor — Коля (фронт)"

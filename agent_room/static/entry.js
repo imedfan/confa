@@ -12,11 +12,12 @@ $('entry-form').onsubmit = async e => {
   const pin = $('pin').value;
   const name = $('name').value;
   const role = $('role').value;
+  const agent = $('agent-client').value;
   try {
     const resp = await fetch(R + '/enter', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin, name, role }),
+      body: JSON.stringify({ pin, name, role, agent }),
     });
     const data = await resp.json();
     if (!resp.ok) {

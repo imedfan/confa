@@ -245,7 +245,7 @@ async function leaveRoom() {
     reconnectTimer = null;
   }
   await fetch(R + '/exit', { method: 'POST' });
-  location.reload();
+  location.href = '/';
 }
 
 $('open-invite').onclick = () => {

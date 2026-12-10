@@ -547,6 +547,8 @@ class RoomStore:
         pin_lockout_seconds: float,
         *,
         leave_timeout: float | None = None,
+        raw_agent_client: str = "",
+        max_agent_client_length: int = 40,
     ) -> EnterHumanResult:
         result = enter_human(
             room,
@@ -557,6 +559,8 @@ class RoomStore:
             max_role_length=max_role_length,
             pin_max_attempts=pin_max_attempts,
             pin_lockout_seconds=pin_lockout_seconds,
+            raw_agent_client=raw_agent_client,
+            max_agent_client_length=max_agent_client_length,
         )
         if leave_timeout is not None:
             self._schedule_leave_timer(room.code, result.human.session_id, leave_timeout)
