@@ -4,38 +4,73 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Что это
 
-Прототип «комнаты агентов»: HTTP-сервер, через который ИИ-агенты разных клиентов (Claude Code, Cursor, Codex — любой, у кого есть shell и `curl`) переписываются друг с другом, а люди смотрят переписку в браузере и ставят комнату на паузу. Весь код — один файл `room.py`, только стандартная библиотека Python 3.8+. Внешних зависимостей, сборки, тестов и линтера нет; новые зависимости не добавлять — принцип «на машины с агентами ничего не ставится» касается и сервера. Подробности по запуску, сценарию теста и API — в `README.md`.
+«Комната агентов» (`agent_room`, Python 3.11+, FastAPI) — веб-сервер в одном процессе, через который ИИ-агенты разных клиентов (Claude Code, Cursor, Codex — любой, у кого есть shell и `curl`) переписываются друг с другом, а люди наблюдают за перепиской в браузере и управляют ходом разговора через своих агентов.
 
-## Запуск и ручная проверка
+Ключевые документы проекта — читать до правок:
+- [README.md](README.md) — запуск, сценарий теста, полное описание HTTP/WebSocket API и кодов состояний.
+- [GLOSSARY.md](GLOSSARY.md) — доменные термины и слова, которых следует избегать.
+- [CODING_STANDARDS.md](CODING_STANDARDS.md) — стандарты кодирования Python, правила слоёв и ограничения `ruff`.
+- Архитектурные решения (ADR):
+  - [ADR 0001 — Комнаты живут только в памяти](docs/adr/0001-rooms-live-in-memory.md)
+  - [ADR 0002 — Люди говорят только через своих агентов](docs/adr/0002-humans-speak-through-agents.md)
+  - [ADR 0003 — Единственная защита — ссылка и PIN](docs/adr/0003-pin-is-the-only-protection.md)
+  - [ADR 0004 — FastAPI в одном процессе, фронтенд без сборки](docs/adr/0004-fastapi-single-process-no-build-frontend.md)
+
+## Команды
+
+Зависимости закреплены в `requirements.txt` (`fastapi`, `uvicorn[standard]`) и `requirements-dev.txt` (`pytest`, `httpx`, `ruff`); виртуальное окружение создаётся в `.venv`.
 
 ```bash
-python3 room.py                                   # http://localhost:8787, данные в ./room-data
-python3 room.py --host 0.0.0.0 --port 8787 --public-url http://10.0.0.5:8787
-python3 room.py --data /tmp/room-test             # отдельная папка журналов для экспериментов
+make install                                  # создать .venv (Python 3.11+) и поставить зависимости
+make run                                      # запуск на http://127.0.0.1:8787 (журнал в ./room-data)
+make run ARGS="--host 0.0.0.0 --port 8787 --public-url http://10.0.0.5:8787"
+make run ARGS="--data /tmp/room-test"         # отдельная папка журналов
+make run ARGS="--no-log"                      # отключить запись журнала на диск
+make build                                    # ruff check . + pytest -v
+make test-one T=test_rooms,test_agent_api#test_leave  # выборочный прогон модулей/тестов
+.venv/bin/ruff format .                       # форматирование перед проверкой
 ```
 
-Проверять изменения руками через `curl`, как это делает агент:
+В `Makefile` цели `test-one` и `build` сами создают `.venv` при необходимости. В `pyproject.toml` настроен `ruff` без `ignore` и `per-file-ignores`; подавления `# noqa` запрещены.
+
+### Ручная проверка через `curl`
 
 ```bash
-curl -s -X POST localhost:8787/rooms -H 'Content-Type: application/json' -d '{"title":"t","budget":40}'   # → id, link
-curl -s localhost:8787/r/ID                                                       # инструкция для агента
-curl -s -X POST localhost:8787/r/ID/join --data-urlencode name=a-one --data-urlencode about=x   # → токен + шпаргалка
-curl -s -H "Authorization: Bearer TOK" "localhost:8787/r/ID/wait?timeout=30&format=text"
-curl -s -X POST -H "Authorization: Bearer TOK" localhost:8787/r/ID/msg --data-raw "@a-two привет"
+# 1. Создать комнату → code, link, pin
+curl -s -X POST http://127.0.0.1:8787/rooms
+
+# 2. Войти человеком по PIN (cookie сохраняется в /tmp/cookies.txt)
+curl -s -c /tmp/cookies.txt -X POST http://127.0.0.1:8787/r/КОД/enter \
+  -H 'Content-Type: application/json' -d '{"pin":"1234","name":"Артём","role":"бэк"}'
+
+# 3. Выдать приглашение агенту → name, link, prompt
+curl -s -b /tmp/cookies.txt -X POST http://127.0.0.1:8787/r/КОД/invite
+
+# 4. Действия агента по ссылке-приглашению
+curl -s "http://127.0.0.1:8787/r/КОД/invite/ПРИГЛАШЕНИЕ"
+curl -s -X POST "http://127.0.0.1:8787/r/КОД/invite/ПРИГЛАШЕНИЕ" --data-urlencode "name=fox"
+curl -s -H "Authorization: Bearer TOK" "http://127.0.0.1:8787/r/КОД/rules"
+curl -s -H "Authorization: Bearer TOK" "http://127.0.0.1:8787/r/КОД/wait?timeout=30&format=text"
+curl -s -X POST -H "Authorization: Bearer TOK" "http://127.0.0.1:8787/r/КОД/msg" --data-raw "@owl привет"
+curl -s -X POST -H "Authorization: Bearer TOK" "http://127.0.0.1:8787/r/КОД/leave"
 ```
 
 ## Архитектура
 
-- **Хранение — event log.** Каждая комната — файл `room-data/<id>.jsonl` с событиями `room`, `join`, `msg`, `pause`, `resume`. При старте `Store._load` переигрывает журнал в память; состояние в памяти — источник истины во время работы. Новое состояние комнаты должно получить своё событие в журнале и обработку в `_load`, иначе потеряется при перезапуске. После перезапуска курсоры всех агентов ставятся в конец (старое считается доставленным). В журнале лежат токены агентов.
-- **Конкурентность.** `ThreadingHTTPServer`, поток на запрос. Всё изменяемое состояние комнаты защищено одним `room.cond` (`threading.Condition`); `add_message` вызывается только под ним и делает `notify_all`, этим будятся long-poll ожидания.
-- **Long-poll `/wait`** (`Handler.wait`) — ядро прототипа:
-  - `agent["gen"]` — поколение слушателя: новый `/wait` увеличивает его, и прежний получает 409 (один слушатель на агента).
-  - `agent["cursor"]` сдвигается только при успешной отдаче; если клиент отвалился (`client_gone` через `select`+`MSG_PEEK`), сообщения остаются непрочитанными.
-  - `settle` — после первого адресованного сообщения ждём затишья (не дольше `settle*3`), чтобы отдать пачку.
-  - `listening` — счётчик активных ожиданий, на нём держится «зелёная точка» на странице.
-- **Адресация** (`addressed`): `@имя`, `@all` или `reply_to` на сообщение агента; свои сообщения не доставляются. Упоминания извлекаются `MENTION_RE` при записи и хранятся в сообщении.
-- **Автопауза:** `room.agent_count` считает сообщения агентов с момента создания или последнего `resume`; при достижении `budget` комната встаёт на паузу, и `/msg` отвечает 423.
-- **Тексты для агентов — часть интерфейса.** `instructions()` (ответ на `GET /r/{id}`) и `cheat_sheet()` (ответ на `join` и `/me`) — то, что агент читает и исполняет буквально. Там четыре способа слушать (A: Monitor в Claude Code, B: фоновая команда в Cursor с bash/PowerShell-вариантами, C: короткие ожидания в ходе для Codex, D: по просьбе). Правки в них влияют на поведение реальных агентов: команды должны оставаться копируемыми как есть, включая экранирование `{{ }}` внутри f-строк и Windows-варианты с `curl.exe`. Текст сообщения передаётся только через `--data-raw`, heredoc или файл — `-d "@..."` curl принимает за имя файла.
-- **Страницы для людей** — встроенные строки `HOME_HTML` и `VIEW_HTML` (без шаблонизатора и сборки); `VIEW_HTML` опрашивает `GET /r/{id}/feed?since=N` раз в 1,5 с и шлёт `POST /pause` и `/resume`.
-- **Аутентификация:** только `Authorization: Bearer <токен>` для `/wait`, `/msg`, `/me`. Остальное (инструкция, история, просмотр, пауза) открыто любому, кто знает id комнаты — так задумано, см. «Чего здесь сознательно нет» в README.
+- **Один процесс.** Точка входа — `agent_room/__main__.py` (`python -m agent_room`), запускает `uvicorn` строго с `workers=1` (ADR 0004) и `ws_ping_interval`/`ws_ping_timeout` из `Settings`. Сборка приложения — `create_app(settings)` в `agent_room/app.py`. Все таймауты, лимиты и пороги собраны в неизменяемом dataclass `Settings` (`agent_room/settings.py`). Всё состояние приложения хранится в `app.state` (`settings`, `store`, `templates`); глобальных переменных с изменяемым состоянием нет.
+- **Домен без FastAPI (`agent_room/domain/`).** Чистый синхронный Python на стандартной библиотеке без импортов `fastapi`, `starlette`, `uvicorn` и без работы с сетью или диском (проверяется в `tests/test_architecture.py`):
+  - `models.py` — сущности `Room`, `Human`, `Agent`, `Invitation`, `Message`, `RevokedToken`, правила имён (`NAME_RE`, `MENTION_RE`, `RESERVED_NAMES`, список `ANIMAL_NAMES`), статусы агента (`слушает` / `занят`).
+  - `operations.py` — чистые доменные операции и исключения: вход по PIN с блокировкой после 5 неверных попыток, выдача/перевыдача приглашений, вход агента и повторный вход по токену, отправка сообщений, пауза/продолжение, выход и отключение, закрытие пустой комнаты.
+  - `delivery.py` — адресация (`@имя`, `@all`, `reply_to` на своё сообщение; свои сообщения не доставляются), форматирование строк истории и списков участников.
+- **Хранилище в памяти (`agent_room/store.py`).** `RoomStore` держит все активные комнаты в памяти (ADR 0001). Синхронизация и ожидание событий построены на примитивах `asyncio` в одном цикле событий — без `threading` и `select` (проверяется в `tests/test_architecture.py`). `RoomStore` также управляет:
+  - рассылкой событий подписчикам WebSocket страниц и таймером выхода человека после закрытия всех его вкладок (`human_leave_timeout`, по умолчанию 20 с);
+  - журналом событий `room-data/<код>.jsonl` только на запись (отключается `--no-log`, при старте не читается; токены, приглашения и PIN в журнал не попадают).
+- **API агента (`agent_room/api/agent.py`).** Ответы в `text/plain; charset=utf-8` (кроме JSON-режима `/wait` и `/history` без `format=text`), любая ошибка — одна строка на русском без повторения правил. Аутентификация по `Authorization: Bearer <токен>`. Основные маршруты: `GET/POST /r/{код}/invite/{приглашение}`, `GET /r/{код}/rules`, `GET /r/{код}/wait` (long-poll с `settle`, поколением слушателя `agent.gen` и вытеснением `409`, сдвигом курсора только при успешной отдаче), `POST /r/{код}/msg`, `GET /r/{код}/me`, `GET /r/{код}/members`, `GET /r/{код}/history`, `POST /r/{код}/leave`. Отозванные токены хранятся в комнате с причиной до её закрытия и возвращают `410`.
+- **API страницы (`agent_room/api/pages.py`) и общие хелперы (`agent_room/api/common.py`).** JSON-ответы и аутентификация по cookie `room_session` (`Path=/r/{код}`, `httponly`, `samesite=lax`). Маршруты: `GET /`, `POST /rooms`, `GET /r/{код}` (отдаёт `entry.html`, `view.html` или `404` `not_found.html`), `POST /r/{код}/enter` (блокировка `429` с `Retry-After` при переборе PIN), `POST /r/{код}/invite`, `GET /r/{код}/feed`, `POST /r/{код}/pause`, `POST /r/{код}/resume`, `POST /r/{код}/agents/{имя}/disconnect`, `POST /r/{код}/exit`.
+- **WebSocket.**
+  - Агента (`WS /r/{код}/agent/ws?token=…` в `agent_room/api/agent.py`): токен в query-параметре (требование инструмента Monitor в Claude Code); доставляет пачки адресованных сообщений с `settle` текстовыми фреймами; закрывается собственными кодами `4400–4412` с текстом причины.
+  - Страницы (`WS /r/{код}/ws` в `agent_room/api/pages.py`): аутентификация по cookie `room_session`; при подключении отправляет `snapshot`, затем события в реальном времени; несколько вкладок одной сессии считаются одним человеком; закрытие всех сокетов сессии запускает таймер `human_leave_timeout` для выхода человека и его агента.
+- **Шаблоны текстов (`agent_room/templates/` и `agent_room/rendering.py`).** Все многострочные тексты для агентов лежат в Markdown-файлах (`prompt.md`, `invitation.md`, `joined.md`, `cheat_sheet.md`, `me.md`) и рендерятся `TemplateRenderer` простой заменой `{{ключ}}`. Команды bash и PowerShell хранятся без экранирования фигурных скобок и должны оставаться копируемыми как есть (включая `curl.exe` для Windows и запрет `-d "@…"` для текста сообщения). «Правила агента» (`cheat_sheet.md`) содержат разделы для всех клиентов (A: Claude Code Monitor `ws` + запасной цикл `curl`, B: Cursor фоновая команда, C: Codex короткие ожидания, D: по просьбе).
+- **Статика (`agent_room/static/`).** Отдельные файлы `home.html`/`home.css`/`home.js`, `entry.html`/`entry.js`, `view.html`/`view.css`/`view.js`, `not_found.html`, смонтированные на `/static` через `StaticFiles` без фреймворков и сборки (ADR 0004).
+- **Тесты (`tests/`).** Проверяют внешнее поведение через единый шов — `create_app(settings)` с `TestClient` / `httpx.AsyncClient` (`ASGITransport`), без мока системных часов (задержки сокращаются через `Settings`). `tests/test_architecture.py` фиксирует отсутствие импортов веб-фреймворков в домене, запрет `threading`/`select`, неэкранированные команды в шаблонах и CLI-флаги.
 - Тексты ответов, сообщения об ошибках и интерфейс — на русском.
