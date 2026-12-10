@@ -78,6 +78,8 @@ def build_members_payload(
     human: Human,
     *,
     include_seen_ago: bool = False,
+    min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
 ) -> dict[str, object]:
     agent_by_human = {a.human_session_id: a.name for a in room.agents.values()}
     my_agent = agent_by_human.get(human.session_id)
@@ -85,7 +87,12 @@ def build_members_payload(
     return {
         "me": human_payload(human, my_agent),
         "can_invite": my_agent is None,
-        "suggested_agent_name": suggest_agent_name(room, exclude_session_id=human.session_id),
+        "suggested_agent_name": suggest_agent_name(
+            room,
+            exclude_session_id=human.session_id,
+            min_length=min_name_length,
+            max_length=max_name_length,
+        ),
         "humans": [
             human_payload(h, agent_by_human.get(h.session_id)) for h in room.humans.values()
         ],
@@ -96,7 +103,14 @@ def build_members_payload(
     }
 
 
-def build_room_snapshot(room: Room, human: Human, room_link: str) -> dict[str, object]:
+def build_room_snapshot(
+    room: Room,
+    human: Human,
+    room_link: str,
+    *,
+    min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
+) -> dict[str, object]:
     return {
         "type": "snapshot",
         "room": {
@@ -105,7 +119,12 @@ def build_room_snapshot(room: Room, human: Human, room_link: str) -> dict[str, o
             "pin": room.pin,
             "paused": room.paused,
         },
-        **build_members_payload(room, human),
+        **build_members_payload(
+            room,
+            human,
+            min_name_length=min_name_length,
+            max_name_length=max_name_length,
+        ),
         "messages": [msg.to_dict() for msg in room.messages],
     }
 
@@ -168,8 +187,17 @@ EMPTY_ROOM_TIMER_ID = ""
 
 
 class RoomStore:
-    def __init__(self, data_dir: str, *, log_enabled: bool = True) -> None:
+    def __init__(
+        self,
+        data_dir: str,
+        *,
+        log_enabled: bool = True,
+        min_agent_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+        max_agent_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
+    ) -> None:
         self.dir = Path(data_dir)
+        self.min_agent_name_length = min_agent_name_length
+        self.max_agent_name_length = max_agent_name_length
         self.log_enabled = log_enabled
         if self.log_enabled:
             try:
@@ -408,7 +436,15 @@ class RoomStore:
             human = room.humans.get(subscriber.human_session_id)
             if human is None:
                 continue
-            event: dict[str, object] = {"type": "members", **build_members_payload(room, human)}
+            event: dict[str, object] = {
+                "type": "members",
+                **build_members_payload(
+                    room,
+                    human,
+                    min_name_length=self.min_agent_name_length,
+                    max_name_length=self.max_agent_name_length,
+                ),
+            }
             self._push_page_event(subscriber, event)
 
     def _broadcast_message(self, room: Room, msg: Message) -> None:
@@ -472,6 +508,9 @@ class RoomStore:
         agent: Agent,
         my_gen: int,
         target_cursor: int,
+        *,
+        message_ids: list[int],
+        via: str,
     ) -> bool:
         if (
             self.rooms.get(room.code) is not room
@@ -482,7 +521,18 @@ class RoomStore:
             return False
         if target_cursor > agent.cursor:
             agent.cursor = target_cursor
-        agent.last_seen = time.time()
+        now = time.time()
+        agent.last_seen = now
+        self.log(
+            room,
+            {
+                "type": "delivered",
+                "agent": agent.name,
+                "ids": list(message_ids),
+                "via": via,
+                "ts": now,
+            },
+        )
         return True
 
     def enter_human(

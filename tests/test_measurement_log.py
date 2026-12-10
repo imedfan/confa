@@ -516,3 +516,35 @@ def test_lone_surrogate_in_json_body_is_logged_and_delivered(make_app, tmp_path:
         assert [m["text"] for m in waited.json()["messages"]] == ["@owl ? bad"]
         journal = (tmp_path / "log" / f"{code}.jsonl").read_text(encoding="utf-8")
         assert "@owl ? bad" in journal
+
+
+def test_journal_records_delivery_to_agent_for_wait_and_ws(make_app, tmp_path: Path) -> None:
+    data_dir = tmp_path / "delivery-log"
+    app = make_app(data_dir=str(data_dir), default_settle=0.0)
+    with TestClient(app) as c1, TestClient(app) as c2:
+        created = create_room_json(c1)
+        code, pin = created["code"], created["pin"]
+        assert enter_human(c1, code, pin, name="Артём").status_code == 200
+        _, _, tok_fox = join_via_invite(c1, issue_invite(c1, code, name="fox")["link"])
+        assert enter_human(c2, code, pin, name="Ольга").status_code == 200
+        _, _, tok_owl = join_via_invite(c2, issue_invite(c2, code, name="owl")["link"])
+        auth_fox = {"Authorization": f"Bearer {tok_fox}"}
+        auth_owl = {"Authorization": f"Bearer {tok_owl}"}
+        c2.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_owl)
+
+        c1.post(f"/r/{code}/msg", headers=auth_fox, content="@owl по wait".encode())
+        assert c2.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_owl).status_code == 200
+
+        with c2.websocket_connect(f"/r/{code}/agent/ws?token={tok_owl}&settle=0") as ws_owl:
+            c1.post(f"/r/{code}/msg", headers=auth_fox, content="@owl по ws".encode())
+            assert "@owl по ws" in ws_owl.receive_text()
+
+    events = _read_jsonl(data_dir / f"{code}.jsonl")
+    published = {ev["text"]: ev for ev in events if ev["type"] == "msg"}
+    delivered = [ev for ev in events if ev["type"] == "delivered" and ev["agent"] == "owl"]
+    for via, text in (("wait", "@owl по wait"), ("ws", "@owl по ws")):
+        msg = published[text]
+        [event] = [ev for ev in delivered if ev["ids"] == [msg["id"]]]
+        assert event["via"] == via
+        assert event["ts"] >= msg["ts"]
+    assert all(set(ev) == {"type", "agent", "ids", "via", "ts"} for ev in delivered)

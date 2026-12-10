@@ -502,3 +502,16 @@ def test_suggested_agent_name_respects_length_limits_from_settings(make_app) -> 
         suggested = client.post(f"/r/{created['code']}/invite", json={})
         assert suggested.status_code == 400
         assert "20–30" in suggested.json()["error"]
+
+
+def test_suggested_agent_name_is_chosen_within_length_limits(make_app) -> None:
+    app = make_app(min_agent_name_length=4, max_agent_name_length=4)
+    with TestClient(app) as client:
+        created = create_room_json(client)
+        code = created["code"]
+        assert enter_human(client, code, created["pin"], name="Артём").status_code == 200
+
+        assert client.get(f"/r/{code}/feed").json()["suggested_agent_name"] == "wolf"
+        invite = client.post(f"/r/{code}/invite", json={})
+        assert invite.status_code == 201
+        assert invite.json()["name"] == "wolf"

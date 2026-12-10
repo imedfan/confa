@@ -151,6 +151,7 @@ class _WaitDeliveryResponse(Response):
         agent: Agent,
         my_gen: int,
         target_cursor: int,
+        message_ids: list[int],
     ) -> None:
         super().__init__(
             content=content,
@@ -164,6 +165,7 @@ class _WaitDeliveryResponse(Response):
         self._agent = agent
         self._my_gen = my_gen
         self._target_cursor = target_cursor
+        self._message_ids = message_ids
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
@@ -206,6 +208,8 @@ class _WaitDeliveryResponse(Response):
                 self._agent,
                 self._my_gen,
                 self._target_cursor,
+                message_ids=self._message_ids,
+                via="wait",
             )
         except ClientDisconnect:
             return
@@ -232,7 +236,6 @@ async def _deliver_agent_ws(
     *,
     settle: float,
     settle_cap_multiplier: float,
-    include_all: bool,
 ) -> None:
     events = store.events(room.code)
     try:
@@ -243,7 +246,7 @@ async def _deliver_agent_ws(
                 await websocket.close(code=term[0], reason=term[1])
                 return
 
-            batch = pending_messages(room, agent, include_all=include_all)
+            batch = pending_messages(room, agent)
             if not batch:
                 await events.wait_change(ver)
                 continue
@@ -275,11 +278,18 @@ async def _deliver_agent_ws(
                 return
 
             target_cursor = len(room.messages)
-            batch = pending_messages(room, agent, include_all=include_all)
+            batch = pending_messages(room, agent)
             if batch:
                 payload = "\n".join(format_message_line(room, msg) for msg in batch)
                 await websocket.send_text(payload)
-                store.commit_cursor(room, agent, my_gen, target_cursor)
+                store.commit_cursor(
+                    room,
+                    agent,
+                    my_gen,
+                    target_cursor,
+                    message_ids=[msg.id for msg in batch],
+                    via="ws",
+                )
     except (WebSocketDisconnect, RuntimeError):
         return
 
@@ -562,6 +572,7 @@ async def wait_room(room_code: str, request: Request) -> Response:
                         agent=agent,
                         my_gen=my_gen,
                         target_cursor=target_cursor,
+                        message_ids=[msg.id for msg in batch],
                     )
     finally:
         if not hand_off_to_response:
@@ -618,8 +629,6 @@ async def agent_ws(room_code: str, websocket: WebSocket) -> None:
         return
 
     settle = max(0.0, min(raw_settle, settings.max_settle))
-    include_all = websocket.query_params.get("all") in ("1", "true", "yes")
-
     my_gen = store.begin_listening(room, agent)
     try:
         disconnect_task = asyncio.create_task(_wait_ws_disconnect(websocket))
@@ -632,7 +641,6 @@ async def agent_ws(room_code: str, websocket: WebSocket) -> None:
                 my_gen,
                 settle=settle,
                 settle_cap_multiplier=settings.settle_cap_multiplier,
-                include_all=include_all,
             )
         )
         done, pending = await asyncio.wait(

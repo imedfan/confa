@@ -716,3 +716,28 @@ def test_agent_ws_superseded_during_inflight_send_does_not_regress_cursor(make_a
                 assert after_old.json() == {"messages": []}
 
         asyncio.run(scenario())
+
+
+def test_agent_ws_ignores_all_param_and_delivers_only_addressed(make_app) -> None:
+    app = make_app(default_settle=0.0)
+    with TestClient(app) as c1, TestClient(app) as c2:
+        created = create_room_json(c1)
+        code, pin = created["code"], created["pin"]
+        assert enter_human(c1, code, pin, name="Артём").status_code == 200
+        _, _, tok_fox = join_via_invite(c1, issue_invite(c1, code, name="fox")["link"])
+        assert enter_human(c2, code, pin, name="Ольга").status_code == 200
+        _, _, tok_owl = join_via_invite(c2, issue_invite(c2, code, name="owl")["link"])
+        _flush_wait(c2, code, tok_owl)
+
+        with c2.websocket_connect(f"/r/{code}/agent/ws?token={tok_owl}&settle=0&all=1") as ws:
+            c3 = TestClient(app)
+            assert enter_human(c3, code, pin, name="Иван").status_code == 200
+            c1.post(
+                f"/r/{code}/msg",
+                headers={"Authorization": f"Bearer {tok_fox}"},
+                content="@owl только мне".encode(),
+            )
+            frame = ws.receive_text()
+
+        assert "@owl только мне" in frame
+        assert "Иван" not in frame

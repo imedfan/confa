@@ -191,8 +191,15 @@ def agent_of_human(room: Room, human_session_id: str) -> Agent | None:
     return None
 
 
-def suggest_agent_name(room: Room, exclude_session_id: str | None = None) -> str:
+def suggest_agent_name(
+    room: Room,
+    exclude_session_id: str | None = None,
+    *,
+    min_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
+    max_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
+) -> str:
     occupied = room.used_agent_names | set(room.agents)
+    animals = [a for a in ANIMAL_NAMES if min_length <= len(a) <= max_length] or list(ANIMAL_NAMES)
     pending = {
         inv.suggested_name
         for inv in room.invitations.values()
@@ -200,16 +207,17 @@ def suggest_agent_name(room: Room, exclude_session_id: str | None = None) -> str
         and inv.human_session_id in room.humans
         and inv.human_session_id != exclude_session_id
     }
-    for animal in ANIMAL_NAMES:
+    for animal in animals:
         if animal not in occupied and animal not in pending:
             return animal
-    for animal in ANIMAL_NAMES:
+    for animal in animals:
         if animal not in occupied:
             return animal
     suffix = 2
     while True:
-        for animal in ANIMAL_NAMES:
-            candidate = f"{animal}-{suffix}"
+        candidates = [f"{animal}-{suffix}" for animal in ANIMAL_NAMES]
+        fitting = [c for c in candidates if min_length <= len(c) <= max_length]
+        for candidate in fitting or candidates:
             if candidate not in occupied:
                 return candidate
         suffix += 1
@@ -321,7 +329,12 @@ def create_invitation(
             raise NameTakenError(suggested_name)
     else:
         suggested_name = validate_agent_name(
-            suggest_agent_name(room, exclude_session_id=human.session_id),
+            suggest_agent_name(
+                room,
+                exclude_session_id=human.session_id,
+                min_length=min_name_length,
+                max_length=max_name_length,
+            ),
             min_length=min_name_length,
             max_length=max_name_length,
         )

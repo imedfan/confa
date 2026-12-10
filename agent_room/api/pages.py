@@ -231,7 +231,13 @@ async def room_feed(room_code: str, request: Request) -> Response:
                 "pin": room.pin,
                 "paused": room.paused,
             },
-            **build_members_payload(room, human, include_seen_ago=True),
+            **build_members_payload(
+                room,
+                human,
+                include_seen_ago=True,
+                min_name_length=settings.min_agent_name_length,
+                max_name_length=settings.max_agent_name_length,
+            ),
             "messages": [msg.to_dict() for msg in room.messages[since:]],
         }
     )
@@ -252,7 +258,13 @@ async def room_page_ws(room_code: str, websocket: WebSocket) -> None:
 
     settings = get_settings(websocket)
     room_link = f"{public_url(websocket, settings)}/r/{room.code}"
-    snapshot = build_room_snapshot(room, human, room_link)
+    snapshot = build_room_snapshot(
+        room,
+        human,
+        room_link,
+        min_name_length=settings.min_agent_name_length,
+        max_name_length=settings.max_agent_name_length,
+    )
     subscriber = store.subscribe_page(room.code, human.session_id)
     try:
         await websocket.send_json(snapshot)
