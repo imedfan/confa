@@ -87,6 +87,10 @@ async def read_body_text(request: Request) -> str:
     return raw.decode("utf-8", errors="replace").lstrip("\ufeff")
 
 
+def _valid_utf8(value: str) -> str:
+    return value.encode("utf-8", errors="replace").decode("utf-8")
+
+
 def parse_form(text: str, content_type: str) -> dict[str, str]:
     if "json" in content_type.lower():
         try:
@@ -95,7 +99,7 @@ def parse_form(text: str, content_type: str) -> dict[str, str]:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {k: "" if v is None else str(v) for k, v in data.items()}
+        return {k: "" if v is None else _valid_utf8(str(v)) for k, v in data.items()}
     return {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
 
 

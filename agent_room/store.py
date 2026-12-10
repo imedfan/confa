@@ -191,7 +191,7 @@ class RoomStore:
             self.dir.mkdir(parents=True, exist_ok=True)
             with self.path(room.code).open("a", encoding="utf-8") as f:
                 f.write(json.dumps(event, ensure_ascii=False) + "\n")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             logger.warning("Не удалось записать событие журнала комнаты %s: %s", room.code, exc)
 
     def _log_message(self, room: Room, msg: Message) -> None:

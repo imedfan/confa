@@ -486,3 +486,33 @@ def test_measurement_log_io_failure_does_not_break_room_operations(
         assert exit_resp.status_code == 200
         assert exit_resp.json()["room_closed"] is True
         assert c1.get(f"/r/{code}").status_code == 404
+
+
+def test_lone_surrogate_in_json_body_is_logged_and_delivered(make_app, tmp_path: Path) -> None:
+    app = make_app(data_dir=str(tmp_path / "log"), log_enabled=True, default_settle=0.0)
+    with TestClient(app) as client:
+        created = create_room_json(client)
+        code, pin = created["code"], created["pin"]
+        assert enter_human(client, code, pin, name="Артём").status_code == 200
+        _, _, tok_fox = join_via_invite(client, issue_invite(client, code, name="fox")["link"])
+        client.cookies.clear()
+        assert enter_human(client, code, pin, name="Ольга").status_code == 200
+        _, _, tok_owl = join_via_invite(client, issue_invite(client, code, name="owl")["link"])
+
+        sent = client.post(
+            f"/r/{code}/msg",
+            headers={
+                "Authorization": f"Bearer {tok_fox}",
+                "Content-Type": "application/json",
+            },
+            content=b'{"text": "@owl \\ud800 bad"}',
+        )
+        assert sent.status_code == 200
+
+        waited = client.get(
+            f"/r/{code}/wait?timeout=0&settle=0",
+            headers={"Authorization": f"Bearer {tok_owl}"},
+        )
+        assert [m["text"] for m in waited.json()["messages"]] == ["@owl ? bad"]
+        journal = (tmp_path / "log" / f"{code}.jsonl").read_text(encoding="utf-8")
+        assert "@owl ? bad" in journal

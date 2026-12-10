@@ -364,27 +364,28 @@ def test_aborted_wait_does_not_lose_messages(make_app) -> None:
     asyncio.run(scenario())
 
 
+def _wait_scope(room_id: str, token: str, query: bytes) -> dict[str, object]:
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": f"/r/{room_id}/wait",
+        "raw_path": f"/r/{room_id}/wait".encode(),
+        "query_string": query,
+        "headers": [
+            (b"host", b"testserver"),
+            (b"authorization", f"Bearer {token}".encode()),
+        ],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+        "root_path": "",
+    }
+
+
 def test_wait_late_disconnect_during_response_send_preserves_messages(make_app) -> None:
     app = make_app(disconnect_poll_interval=0.02)
-
-    def _wait_scope(room_id: str, token: str, query: bytes) -> dict[str, object]:
-        return {
-            "type": "http",
-            "asgi": {"version": "3.0"},
-            "http_version": "1.1",
-            "method": "GET",
-            "scheme": "http",
-            "path": f"/r/{room_id}/wait",
-            "raw_path": f"/r/{room_id}/wait".encode(),
-            "query_string": query,
-            "headers": [
-                (b"host", b"testserver"),
-                (b"authorization", f"Bearer {token}".encode()),
-            ],
-            "client": ("127.0.0.1", 12345),
-            "server": ("testserver", 80),
-            "root_path": "",
-        }
 
     async def scenario() -> None:
         transport = httpx.ASGITransport(app=app)
@@ -519,5 +520,58 @@ def test_wait_late_disconnect_during_response_send_preserves_messages(make_app) 
             )
             assert after_handover.status_code == 200
             assert after_handover.json() == {"messages": []}
+
+    asyncio.run(scenario())
+
+
+def test_wait_disconnect_while_flushing_body_preserves_messages(make_app) -> None:
+    app = make_app(disconnect_poll_interval=0.02)
+
+    async def scenario() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            room_id, tokens = await _async_setup_room(client, "alice", "bob")
+            await client.post(
+                f"/r/{room_id}/msg",
+                headers={"Authorization": f"Bearer {tokens['alice']}"},
+                content="@bob обрыв при сбросе буфера".encode(),
+            )
+            request_sent = False
+            write_paused = False
+            disconnected = False
+
+            async def receive() -> dict[str, object]:
+                nonlocal request_sent
+                if not request_sent:
+                    request_sent = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                if disconnected:
+                    return {"type": "http.disconnect"}
+                await asyncio.sleep(3600)
+                return {"type": "http.disconnect"}
+
+            async def send(message: dict[str, object]) -> None:
+                nonlocal write_paused, disconnected
+                if write_paused:
+                    disconnected = True
+                if disconnected:
+                    return
+                if message["type"] == "http.response.body" and message.get("body"):
+                    write_paused = True
+
+            await asyncio.wait_for(
+                app(
+                    _wait_scope(room_id, tokens["bob"], b"timeout=0&settle=0&format=text"),
+                    receive,
+                    send,
+                ),
+                timeout=1.0,
+            )
+
+            retry = await client.get(
+                f"/r/{room_id}/wait?timeout=0&settle=0",
+                headers={"Authorization": f"Bearer {tokens['bob']}"},
+            )
+            assert [m["text"] for m in retry.json()["messages"]] == ["@bob обрыв при сбросе буфера"]
 
     asyncio.run(scenario())

@@ -491,3 +491,14 @@ def test_agent_name_length_limits_come_from_settings(make_app) -> None:
         ok_join = client.post(inv_path, data={"name": "abcdefgh"})
         assert ok_join.status_code == 200
         assert "@abcdefgh" in ok_join.text
+
+
+def test_suggested_agent_name_respects_length_limits_from_settings(make_app) -> None:
+    app = make_app(min_agent_name_length=20, max_agent_name_length=30)
+    with TestClient(app) as client:
+        created = create_room_json(client)
+        assert enter_human(client, created["code"], created["pin"], name="Артём").status_code == 200
+
+        suggested = client.post(f"/r/{created['code']}/invite", json={})
+        assert suggested.status_code == 400
+        assert "20–30" in suggested.json()["error"]

@@ -188,6 +188,10 @@ class _WaitDeliveryResponse(Response):
                     "more_body": True,
                 }
             )
+            # Uvicorn ждёт сброса буфера в начале следующего send и при обрыве молча выходит,
+            # а после последнего send любой receive отвечает «отключён». Поэтому сброс буфера
+            # проверяем пустой промежуточной отправкой, до финальной.
+            await send({"type": "http.response.body", "body": b"", "more_body": True})
             if await self._request.is_disconnected():
                 return
             await send(

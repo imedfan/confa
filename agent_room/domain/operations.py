@@ -320,7 +320,11 @@ def create_invitation(
         if suggested_name in room.agents or suggested_name in room.used_agent_names:
             raise NameTakenError(suggested_name)
     else:
-        suggested_name = suggest_agent_name(room, exclude_session_id=human.session_id)
+        suggested_name = validate_agent_name(
+            suggest_agent_name(room, exclude_session_id=human.session_id),
+            min_length=min_name_length,
+            max_length=max_name_length,
+        )
 
     for inv in room.invitations.values():
         if inv.human_session_id == human.session_id and inv.status == "active":
