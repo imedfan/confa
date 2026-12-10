@@ -2,7 +2,7 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from agent_room.domain.delivery import extract_mentions, unknown_mentions
+from agent_room.domain.delivery import busy_recipients, extract_mentions, unknown_mentions
 from agent_room.domain.models import (
     ANIMAL_NAMES,
     NAME_RE,
@@ -115,6 +115,7 @@ class JoinResult:
 class PostMessageResult:
     message: Message
     unknown_mentions: list[str]
+    busy_recipients: list[str]
 
 
 @dataclass(frozen=True)
@@ -385,7 +386,8 @@ def post_agent_message(
         author_human=agent.human_label,
     )
     unknown = unknown_mentions(room, msg)
-    return PostMessageResult(message=msg, unknown_mentions=unknown)
+    busy = busy_recipients(room, msg)
+    return PostMessageResult(message=msg, unknown_mentions=unknown, busy_recipients=busy)
 
 
 def set_paused(room: Room, paused: bool, ts: float | None = None) -> PauseResult:

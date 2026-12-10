@@ -185,8 +185,10 @@ def test_msg_formats_validation_and_unknown_mentions(make_app) -> None:
             content="\ufeff@bob привет".encode(),
         )
         assert raw_resp.status_code == 200
-        first_id = int(raw_resp.text.strip().split("#")[1])
-        assert raw_resp.text == f"Отправлено: #{first_id}\n"
+        first_id = int(raw_resp.text.splitlines()[0].split("#")[1])
+        assert raw_resp.text == (
+            f"Отправлено: #{first_id}\n@bob сейчас занят, получит, когда вернётся.\n"
+        )
 
         json_resp = client.post(
             f"/r/{room_id}/msg",
@@ -194,7 +196,9 @@ def test_msg_formats_validation_and_unknown_mentions(make_app) -> None:
             json={"text": "@all всем", "reply_to": first_id},
         )
         assert json_resp.status_code == 200
-        assert json_resp.text == f"Отправлено: #{first_id + 1}\n"
+        assert json_resp.text == (
+            f"Отправлено: #{first_id + 1}\n@bob сейчас занят, получит, когда вернётся.\n"
+        )
 
         form_resp = client.post(
             f"/r/{room_id}/msg",
@@ -238,7 +242,7 @@ def test_me_and_history_json_and_text(client: TestClient) -> None:
         content="@bob строка 1\nстрока 2".encode(),
     )
     assert r1.status_code == 200
-    msg1_id = int(r1.text.strip().split("#")[1])
+    msg1_id = int(r1.text.splitlines()[0].split("#")[1])
 
     r2 = client.post(
         f"/r/{room_id}/msg?reply_to={msg1_id}",
@@ -249,11 +253,13 @@ def test_me_and_history_json_and_text(client: TestClient) -> None:
 
     me_bob = client.get(f"/r/{room_id}/me", headers=auth_b)
     assert me_bob.status_code == 200
-    assert me_bob.text.startswith(
+    assert me_bob.text == (
+        "Агент: @bob\n"
+        "Человек: Ольга (фронт)\n"
+        "Статус: занят\n"
         "Слушатель сейчас: НЕ АКТИВЕН\n"
         "Непрочитанных сообщений тебе: 1\n"
-        "Комната: активна\n\n"
-        f"Ты в комнате {room_id} как @bob.\n"
+        "Комната: активна\n"
     )
 
     hist_json = client.get(f"/r/{room_id}/history", headers=auth_b).json()

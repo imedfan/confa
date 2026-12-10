@@ -68,13 +68,15 @@ class TemplateRenderer:
             },
         )
 
-    def render_me(self, room: Room, agent: Agent, base: str, pending: int) -> str:
-        status = self.render(
+    def render_me(self, room: Room, agent: Agent, pending: int) -> str:
+        return self.render(
             "me.md",
             {
-                "listener_status": "активен" if agent.listening else "НЕ АКТИВЕН",
+                "agent_name": agent.name,
+                "human_label": agent.human_label or "—",
+                "agent_status": agent.status,
+                "listener_status": "активен" if agent.listening > 0 else "НЕ АКТИВЕН",
                 "pending": str(pending),
                 "room_status": "НА ПАУЗЕ" if room.paused else "активна",
             },
         )
-        return f"{status}\n{self.render_cheat_sheet(room, agent, base)}"

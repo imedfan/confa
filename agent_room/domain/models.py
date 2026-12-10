@@ -6,6 +6,8 @@ from typing import Self
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 MENTION_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]{1,47})", re.IGNORECASE)
 RESERVED_NAMES = frozenset({"all", "system"})
+STATUS_LISTENING = "слушает"
+STATUS_BUSY = "занят"
 ANIMAL_NAMES: tuple[str, ...] = (
     "fox",
     "owl",
@@ -75,6 +77,10 @@ class Agent:
     cursor: int = 0
     gen: int = 0
     listening: int = 0
+
+    @property
+    def status(self) -> str:
+        return STATUS_LISTENING if self.listening > 0 else STATUS_BUSY
 
 
 @dataclass

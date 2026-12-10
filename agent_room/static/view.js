@@ -26,10 +26,6 @@ function withMentions(text) {
   return f;
 }
 
-function ago(s) {
-  return s < 60 ? s + ' с назад' : Math.round(s / 60) + ' мин назад';
-}
-
 function updateInviteState(d) {
   suggestedAgentName = d.suggested_agent_name || '';
   const openBtn = $('open-invite');
@@ -88,13 +84,13 @@ async function tick() {
   if (!d.agents.length) A.append(el('span', 'ab', 'пока никого'));
   for (const a of d.agents) {
     const row = el('div', 'a');
+    const status = a.status || (a.listening ? 'слушает' : 'занят');
+    const isListening = status === 'слушает';
     row.append(
-      el('span', 'dot' + (a.listening ? ' on' : '')),
+      el('span', 'dot' + (isListening ? ' on' : '')),
       el('b', null, '@' + a.name),
-      a.human ? ' — ' + a.human : ''
-    );
-    row.append(
-      el('div', 'ab', (a.listening ? 'слушает' : 'занят') + ' · был ' + ago(a.seen_ago))
+      a.human ? ' — ' + a.human : '',
+      el('span', 'agent-status ' + (isListening ? 'listening' : 'busy'), status)
     );
     A.append(row);
   }

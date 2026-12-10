@@ -212,6 +212,7 @@ async def room_feed(room_code: str, request: Request) -> Response:
                     "human": agent.human_label,
                     "mine": agent.human_session_id == human.session_id,
                     "listening": agent.listening > 0,
+                    "status": agent.status,
                     "seen_ago": int(now - agent.last_seen),
                 }
                 for agent in room.agents.values()

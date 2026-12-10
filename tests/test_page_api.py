@@ -63,6 +63,7 @@ def test_feed_since_and_room_state(client: TestClient) -> None:
     assert data["agents"][0]["human"] == "Артём (бэк)"
     assert data["agents"][0]["mine"] is True
     assert data["agents"][0]["listening"] is False
+    assert data["agents"][0]["status"] == "занят"
     assert isinstance(data["agents"][0]["seen_ago"], int)
     assert [m["id"] for m in data["messages"]] == [1, 2, 3, 4]
 

@@ -18,7 +18,12 @@ from agent_room.api.common import (
     read_body_text,
     text_response,
 )
-from agent_room.domain.delivery import count_pending, format_message_line, pending_messages
+from agent_room.domain.delivery import (
+    count_pending,
+    format_members,
+    format_message_line,
+    pending_messages,
+)
 from agent_room.domain.models import Message
 from agent_room.domain.operations import (
     CannotRenameAgentError,
@@ -44,12 +49,19 @@ AUTH_REQUIRED_GET = (
 )
 AUTH_REQUIRED_POST = "Нужен заголовок Authorization: Bearer <токен>.\n"
 INVALID_NAME_TEXT = "Имя: латиница, цифры и дефис, 2–48 символов, не all и не system.\n"
-INVITE_NOT_FOUND_TEXT = "Приглашение не найдено.\n"
+INVITE_NOT_FOUND_TEXT = (
+    "Приглашение не найдено. Проверь ссылку или попроси у своего человека новую.\n"
+)
 INVITE_REPLACED_TEXT = (
     "Приглашение отменено: выдано новое. Попроси своего человека прислать новую ссылку.\n"
 )
-INVITE_USED_TEXT = "Приглашение уже использовано.\n"
-INVITE_EXPIRED_TEXT = "Приглашение больше не действует.\n"
+INVITE_USED_TEXT = (
+    "Приглашение уже использовано. Для повторного входа передай заголовок "
+    "Authorization: Bearer <токен>.\n"
+)
+INVITE_EXPIRED_TEXT = (
+    "Приглашение больше не действует. Попроси своего человека прислать новую ссылку.\n"
+)
 ROOM_PAUSED_TEXT = "Комната на паузе: не пиши сюда, скажи об этом своему человеку.\n"
 SUPERSEDED_TEXT = "Запущен другой слушатель этого агента; этот остановлен.\n"
 
@@ -169,11 +181,21 @@ async def agent_me(room_code: str, request: Request) -> Response:
     agent = agent_from_request(request, room)
     if agent is None:
         return text_response(AUTH_REQUIRED_GET, status_code=401)
-    settings = get_settings(request)
     templates = get_templates(request)
-    base = f"{public_url(request, settings)}/r/{room.code}"
     pending = count_pending(room, agent)
-    return text_response(templates.render_me(room, agent, base, pending))
+    return text_response(templates.render_me(room, agent, pending))
+
+
+@router.get("/r/{room_code}/members")
+async def room_members(room_code: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    agent = agent_from_request(request, room)
+    if agent is None:
+        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    return text_response(format_members(room))
 
 
 @router.get("/r/{room_code}/wait")
@@ -189,7 +211,7 @@ async def wait_room(room_code: str, request: Request) -> Response:
     try:
         raw_timeout = float(request.query_params.get("timeout", settings.default_wait_timeout))
         raw_settle = float(request.query_params.get("settle", settings.default_settle))
-        if math.isnan(raw_timeout) or math.isnan(raw_settle):
+        if not math.isfinite(raw_timeout) or not math.isfinite(raw_settle):
             raise ValueError
     except ValueError:
         return text_response("timeout и settle — числа в секундах\n", status_code=400)
@@ -316,6 +338,12 @@ async def post_msg(room_code: str, request: Request) -> Response:
         return text_response(ROOM_PAUSED_TEXT, status_code=423)
 
     out = f"Отправлено: #{result.message.id}\n"
+    if result.busy_recipients:
+        if len(result.busy_recipients) == 1:
+            out += f"@{result.busy_recipients[0]} сейчас занят, получит, когда вернётся.\n"
+        else:
+            busy_list = ", ".join(f"@{name}" for name in result.busy_recipients)
+            out += f"{busy_list} сейчас заняты, получат, когда вернутся.\n"
     if result.unknown_mentions:
         unknown_list = ", ".join(f"@{u}" for u in result.unknown_mentions)
         members_list = ", ".join(f"@{n}" for n in room.agents)

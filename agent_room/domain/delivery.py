@@ -1,6 +1,6 @@
 import time
 
-from agent_room.domain.models import MENTION_RE, Agent, Message, Room
+from agent_room.domain.models import MENTION_RE, STATUS_BUSY, Agent, Message, Room
 
 
 def extract_mentions(text: str) -> list[str]:
@@ -32,6 +32,14 @@ def unknown_mentions(room: Room, msg: Message) -> list[str]:
     return [m for m in msg.mentions if m != "all" and m not in room.agents]
 
 
+def busy_recipients(room: Room, msg: Message) -> list[str]:
+    return [
+        agent.name
+        for agent in room.agents.values()
+        if is_addressed(room, msg, agent.name) and agent.status == STATUS_BUSY
+    ]
+
+
 def short_text(text: str, n: int = 70) -> str:
     collapsed = " ".join(text.split())
     return collapsed if len(collapsed) <= n else collapsed[: n - 1] + "…"
@@ -61,3 +69,15 @@ def format_participants(room: Room) -> str:
         f"@{agent.name}" + (f" — {agent.human_label}" if agent.human_label else "")
         for agent in room.agents.values()
     )
+
+
+def format_member_line(agent: Agent) -> str:
+    if agent.human_label:
+        return f"@{agent.name} — {agent.human_label} — {agent.status}"
+    return f"@{agent.name} — {agent.status}"
+
+
+def format_members(room: Room) -> str:
+    if not room.agents:
+        return "пока никого\n"
+    return "\n".join(format_member_line(agent) for agent in room.agents.values()) + "\n"

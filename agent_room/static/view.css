@@ -138,6 +138,21 @@ aside {
 .on {
   background: #2fa84f;
 }
+.agent-status {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+.agent-status.listening {
+  background: #e3f1e0;
+  color: #235a1c;
+}
+.agent-status.busy {
+  background: #eee;
+  color: #555;
+}
 .ab {
   color: #666;
   font-size: 13px;
