@@ -30,6 +30,12 @@ class NameTakenError(DomainError):
         self.name = name
 
 
+class AgentNotFoundError(DomainError):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
 class HumanAlreadyHasAgentError(DomainError):
     def __init__(self, agent_name: str) -> None:
         super().__init__(agent_name)
@@ -123,6 +129,13 @@ class PauseResult:
     changed: bool
     paused: bool
     system_message: Message | None
+
+
+@dataclass(frozen=True)
+class AgentRemovedResult:
+    agent_name: str
+    reason: str
+    system_message: Message
 
 
 def normalize_agent_name(raw_name: str) -> str:
@@ -416,3 +429,63 @@ def set_paused(room: Room, paused: bool, ts: float | None = None) -> PauseResult
             ts=now,
         )
     return PauseResult(changed=True, paused=room.paused, system_message=sys_msg)
+
+
+def _remove_agent(
+    room: Room,
+    agent: Agent,
+    reason: str,
+    announcement: str,
+    ts: float | None = None,
+) -> AgentRemovedResult:
+    now = ts if ts is not None else time.time()
+    room.agents.pop(agent.name, None)
+    room.by_token.pop(agent.token, None)
+    room.used_agent_names.add(agent.name)
+    room.revoked_tokens[agent.token] = reason
+    sys_msg = append_message(
+        room,
+        "system",
+        "system",
+        announcement,
+        mentions=["all"],
+        ts=now,
+    )
+    return AgentRemovedResult(
+        agent_name=agent.name,
+        reason=reason,
+        system_message=sys_msg,
+    )
+
+
+def leave_agent(
+    room: Room,
+    agent: Agent,
+    ts: float | None = None,
+) -> AgentRemovedResult:
+    return _remove_agent(
+        room,
+        agent,
+        reason="Ты вышел из комнаты.",
+        announcement=f"@{agent.name} вышел",
+        ts=ts,
+    )
+
+
+def disconnect_agent(
+    room: Room,
+    human: Human,
+    raw_agent_name: str,
+    ts: float | None = None,
+) -> AgentRemovedResult:
+    name = normalize_agent_name(raw_agent_name)
+    agent = room.agents.get(name)
+    if agent is None:
+        raise AgentNotFoundError(name)
+    return _remove_agent(
+        room,
+        agent,
+        reason=f"Тебя отключил {human.label}.",
+        announcement=f"@{agent.name} отключён: {human.label}",
+        ts=ts,
+    )

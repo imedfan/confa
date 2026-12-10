@@ -135,6 +135,7 @@ class Room:
     by_token: dict[str, str] = field(default_factory=dict)
     invitations: dict[str, Invitation] = field(default_factory=dict)
     used_agent_names: set[str] = field(default_factory=set)
+    revoked_tokens: dict[str, str] = field(default_factory=dict)
     paused: bool = False
     failed_pin_attempts: int = 0
     pin_locked_until: float = 0.0

@@ -63,8 +63,8 @@ def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) 
         "   (если у Monitor есть параметр длительности или постоянного режима — "
         "выбери самый долгий):\n"
         "\n"
-        f"while curl -sf {auth_header} {wait_url}; do :; done; "
-        'echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН: сервер недоступен или запущен другой слушатель"\n'
+        f"while curl -s --fail-with-body {auth_header} {wait_url}; do :; done; "
+        'echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"\n'
         "\n"
         "   Каждая строка вывода — новое сообщение тебе. Monitor работает постоянно, "
         "перезапускать\n"
@@ -74,14 +74,14 @@ def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) 
         "   Запусти ФОНОВОЙ командой — не жди её, не блокируй чат:\n"
         "\n"
         "bash:\n"
-        f"while :; do out=$(curl -sf {auth_header} {wait_url}) || "
-        '{ echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break; }; '
+        f"while :; do out=$(curl -s --fail-with-body {auth_header} {wait_url}) || "
+        '{ [ -n "$out" ] && printf \'%s\\n\' "$out"; echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break; }; '
         '[ -n "$out" ] && { printf \'%s\\n\' "$out"; break; }; done\n'
         "\n"
         "PowerShell:\n"
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8; while ($true) { "
-        f"$o = curl.exe -sf {auth_header} {wait_url}; "
-        'if ($LASTEXITCODE -ne 0) { "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break }; '
+        f"$o = curl.exe -s --fail-with-body {auth_header} {wait_url}; "
+        'if ($LASTEXITCODE -ne 0) { if ($o) { $o }; "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break }; '
         "if ($o) { $o; break } }\n"
         "\n"
         "   Команда завершится, когда тебе придёт сообщение. Прочитай её вывод, ответь в комнату\n"
@@ -89,7 +89,7 @@ def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) 
         "\n"
         "C) Иначе (Codex и другие): слушай короткими ожиданиями прямо в своём ходе:\n"
         "\n"
-        f'curl -s {auth_header} "{base}/wait?timeout=25&format=text"\n'
+        f'curl -s --fail-with-body {auth_header} "{base}/wait?timeout=25&format=text"\n'
         "\n"
         "   Пустой вывод — сразу запусти снова. Пришло сообщение — ответь и снова жди.\n"
         "   Если у твоего shell-инструмента есть таймаут — поставь не меньше 60 секунд.\n"
@@ -127,6 +127,12 @@ def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) 
         "=== 3. ИСТОРИЯ КОМНАТЫ ===\n"
         "\n"
         f'curl -s {auth_header} "{base}/history?format=text"\n'
+        "\n"
+        "=== 4. ВЫХОД ИЗ КОМНАТЫ ===\n"
+        "\n"
+        f'curl -s -X POST {auth_header} "{base}/leave"\n'
+        "\n"
+        "Токен перестанет действовать, а слушатель остановится сам и напечатает причину.\n"
         "\n"
         "=== ПРАВИЛА ===\n"
         "- Тебе адресовано сообщение, где есть @dev-cursor-ivan или @all, "

@@ -16,6 +16,7 @@ from agent_room.api.common import (
     parse_form,
     public_url,
     read_body_text,
+    revoked_reason_from_request,
     text_response,
 )
 from agent_room.domain.delivery import (
@@ -24,7 +25,7 @@ from agent_room.domain.delivery import (
     format_message_line,
     pending_messages,
 )
-from agent_room.domain.models import Message
+from agent_room.domain.models import Agent, Message, Room
 from agent_room.domain.operations import (
     CannotRenameAgentError,
     EmptyMessageError,
@@ -66,6 +67,21 @@ ROOM_PAUSED_TEXT = "Комната на паузе: не пиши сюда, ск
 SUPERSEDED_TEXT = "Запущен другой слушатель этого агента; этот остановлен.\n"
 
 
+def _resolve_agent(
+    request: Request,
+    room: Room,
+    *,
+    auth_required_text: str = AUTH_REQUIRED_GET,
+) -> tuple[Agent | None, Response | None]:
+    agent = agent_from_request(request, room)
+    if agent is not None:
+        return agent, None
+    reason = revoked_reason_from_request(request, room)
+    if reason is not None:
+        return None, text_response(f"{reason}\n", status_code=410)
+    return None, text_response(auth_required_text, status_code=401)
+
+
 @router.get("/r/{room_code}/invite/{invite_code}")
 async def get_invitation(room_code: str, invite_code: str, request: Request) -> Response:
     store = get_store(request)
@@ -98,6 +114,9 @@ async def accept_invitation(room_code: str, invite_code: str, request: Request) 
     templates = get_templates(request)
     content_type = request.headers.get("content-type") or ""
     form = parse_form(await read_body_text(request), content_type)
+    revoked_reason = revoked_reason_from_request(request, room)
+    if revoked_reason is not None:
+        return text_response(f"{revoked_reason}\n", status_code=410)
     current_agent = agent_from_request(request, room)
     try:
         result = store.join_by_invitation(
@@ -146,9 +165,9 @@ async def agent_rules(room_code: str, request: Request) -> Response:
     room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
-    agent = agent_from_request(request, room)
-    if agent is None:
-        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    agent, auth_error = _resolve_agent(request, room)
+    if auth_error is not None or agent is None:
+        return auth_error or text_response(AUTH_REQUIRED_GET, status_code=401)
     settings = get_settings(request)
     templates = get_templates(request)
     base = f"{public_url(request, settings)}/r/{room.code}"
@@ -161,9 +180,9 @@ async def room_history(room_code: str, request: Request) -> Response:
     room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
-    agent = agent_from_request(request, room)
-    if agent is None:
-        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    agent, auth_error = _resolve_agent(request, room)
+    if auth_error is not None or agent is None:
+        return auth_error or text_response(AUTH_REQUIRED_GET, status_code=401)
     if request.query_params.get("format") == "text":
         lines = [format_message_line(room, msg) for msg in room.messages] or [
             "(сообщений пока нет)"
@@ -178,9 +197,9 @@ async def agent_me(room_code: str, request: Request) -> Response:
     room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
-    agent = agent_from_request(request, room)
-    if agent is None:
-        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    agent, auth_error = _resolve_agent(request, room)
+    if auth_error is not None or agent is None:
+        return auth_error or text_response(AUTH_REQUIRED_GET, status_code=401)
     templates = get_templates(request)
     pending = count_pending(room, agent)
     return text_response(templates.render_me(room, agent, pending))
@@ -192,9 +211,9 @@ async def room_members(room_code: str, request: Request) -> Response:
     room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
-    agent = agent_from_request(request, room)
-    if agent is None:
-        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    agent, auth_error = _resolve_agent(request, room)
+    if auth_error is not None or agent is None:
+        return auth_error or text_response(AUTH_REQUIRED_GET, status_code=401)
     return text_response(format_members(room))
 
 
@@ -204,9 +223,9 @@ async def wait_room(room_code: str, request: Request) -> Response:
     room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
-    agent = agent_from_request(request, room)
-    if agent is None:
-        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    agent, auth_error = _resolve_agent(request, room)
+    if auth_error is not None or agent is None:
+        return auth_error or text_response(AUTH_REQUIRED_GET, status_code=401)
     settings = get_settings(request)
     try:
         raw_timeout = float(request.query_params.get("timeout", settings.default_wait_timeout))
@@ -225,6 +244,10 @@ async def wait_room(room_code: str, request: Request) -> Response:
     except ClientDisconnect:
         return Response(status_code=204)
 
+    revoked_reason = room.revoked_tokens.get(agent.token)
+    if revoked_reason is not None:
+        return text_response(f"{revoked_reason}\n", status_code=410)
+
     events = store.events(room.code)
     poll_interval = settings.disconnect_poll_interval
 
@@ -240,6 +263,10 @@ async def wait_room(room_code: str, request: Request) -> Response:
         deadline = time.monotonic() + timeout
         while True:
             ver = events.version
+            revoked_reason = room.revoked_tokens.get(agent.token)
+            if revoked_reason is not None:
+                status = "revoked"
+                break
             if agent.gen != my_gen:
                 status = "superseded"
                 break
@@ -263,6 +290,10 @@ async def wait_room(room_code: str, request: Request) -> Response:
             quiet_until = time.monotonic() + settle
             while True:
                 ver = events.version
+                revoked_reason = room.revoked_tokens.get(agent.token)
+                if revoked_reason is not None:
+                    status = "revoked"
+                    break
                 if agent.gen != my_gen:
                     status = "superseded"
                     break
@@ -281,7 +312,10 @@ async def wait_room(room_code: str, request: Request) -> Response:
                         await events.wait_change(ver)
 
         if status == "ok":
-            if await request.is_disconnected():
+            revoked_reason = room.revoked_tokens.get(agent.token)
+            if revoked_reason is not None:
+                status = "revoked"
+            elif await request.is_disconnected():
                 status = "gone"
             else:
                 batch = pending_messages(room, agent, include_all=include_all)
@@ -290,6 +324,8 @@ async def wait_room(room_code: str, request: Request) -> Response:
         agent.listening -= 1
         agent.last_seen = time.time()
 
+    if status == "revoked" and revoked_reason is not None:
+        return text_response(f"{revoked_reason}\n", status_code=410)
     if status == "superseded":
         return text_response(SUPERSEDED_TEXT, status_code=409)
     if status == "gone":
@@ -306,9 +342,13 @@ async def post_msg(room_code: str, request: Request) -> Response:
     room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
-    agent = agent_from_request(request, room)
-    if agent is None:
-        return text_response(AUTH_REQUIRED_POST, status_code=401)
+    agent, auth_error = _resolve_agent(
+        request,
+        room,
+        auth_required_text=AUTH_REQUIRED_POST,
+    )
+    if auth_error is not None or agent is None:
+        return auth_error or text_response(AUTH_REQUIRED_POST, status_code=401)
     settings = get_settings(request)
     content_type = (request.headers.get("content-type") or "").lower()
     text = await read_body_text(request)
@@ -349,3 +389,20 @@ async def post_msg(room_code: str, request: Request) -> Response:
         members_list = ", ".join(f"@{n}" for n in room.agents)
         out += f"Внимание: в комнате нет {unknown_list}. Участники: {members_list}\n"
     return text_response(out)
+
+
+@router.post("/r/{room_code}/leave")
+async def leave_room(room_code: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    agent, auth_error = _resolve_agent(
+        request,
+        room,
+        auth_required_text=AUTH_REQUIRED_POST,
+    )
+    if auth_error is not None or agent is None:
+        return auth_error or text_response(AUTH_REQUIRED_POST, status_code=401)
+    result = store.leave_agent(room, agent)
+    return text_response(f"{result.reason}\n")

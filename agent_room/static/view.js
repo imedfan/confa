@@ -36,6 +36,7 @@ function updateInviteState(d) {
     note.hidden = false;
     $('invite-form').hidden = true;
     $('invite-result').hidden = true;
+    $('issue-invite').textContent = 'Выдать приглашение';
     nameEdited = false;
   } else {
     openBtn.disabled = false;
@@ -83,15 +84,20 @@ async function tick() {
   A.textContent = '';
   if (!d.agents.length) A.append(el('span', 'ab', 'пока никого'));
   for (const a of d.agents) {
-    const row = el('div', 'a');
+    const row = el('div', 'a agent-row');
+    const info = el('div', 'agent-info');
     const status = a.status || (a.listening ? 'слушает' : 'занят');
     const isListening = status === 'слушает';
-    row.append(
+    info.append(
       el('span', 'dot' + (isListening ? ' on' : '')),
       el('b', null, '@' + a.name),
       a.human ? ' — ' + a.human : '',
       el('span', 'agent-status ' + (isListening ? 'listening' : 'busy'), status)
     );
+    const discBtn = el('button', 'disconnect-btn', 'Отключить');
+    discBtn.type = 'button';
+    discBtn.onclick = () => disconnectAgent(a.name);
+    row.append(info, discBtn);
     A.append(row);
   }
 
@@ -120,6 +126,17 @@ async function tick() {
 async function roomAction(action) {
   const resp = await fetch(R + '/' + action, { method: 'POST' });
   if (resp.status === 401 || resp.status === 404) {
+    location.reload();
+    return;
+  }
+  await tick();
+}
+
+async function disconnectAgent(name) {
+  const resp = await fetch(R + '/agents/' + encodeURIComponent(name) + '/disconnect', {
+    method: 'POST',
+  });
+  if (resp.status === 401) {
     location.reload();
     return;
   }

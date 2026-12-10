@@ -8,7 +8,7 @@ def extract_mentions(text: str) -> list[str]:
 
 
 def is_addressed(room: Room, msg: Message, agent_name: str) -> bool:
-    if msg.author == agent_name:
+    if agent_name not in room.agents or msg.author == agent_name:
         return False
     if agent_name in msg.mentions or "all" in msg.mentions:
         return True

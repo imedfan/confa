@@ -6,13 +6,16 @@ from pathlib import Path
 
 from agent_room.domain.models import Agent, Human, Invitation, Message, Room, new_agent
 from agent_room.domain.operations import (
+    AgentRemovedResult,
     EnterHumanResult,
     JoinResult,
     PauseResult,
     PostMessageResult,
     create_invitation,
+    disconnect_agent,
     enter_human,
     join_by_invitation,
+    leave_agent,
     post_agent_message,
     set_paused,
 )
@@ -211,6 +214,40 @@ class RoomStore:
             self.notify(room.code)
         return result
 
+    def leave_agent(self, room: Room, agent: Agent) -> AgentRemovedResult:
+        result = leave_agent(room, agent)
+        self.log(
+            room,
+            {
+                "type": "leave",
+                "name": result.agent_name,
+                "ts": result.system_message.ts,
+            },
+        )
+        self._log_message(room, result.system_message)
+        self.notify(room.code)
+        return result
+
+    def disconnect_agent(
+        self,
+        room: Room,
+        human: Human,
+        raw_agent_name: str,
+    ) -> AgentRemovedResult:
+        result = disconnect_agent(room, human, raw_agent_name)
+        self.log(
+            room,
+            {
+                "type": "disconnect",
+                "name": result.agent_name,
+                "by": human.label,
+                "ts": result.system_message.ts,
+            },
+        )
+        self._log_message(room, result.system_message)
+        self.notify(room.code)
+        return result
+
     def _load(self) -> None:
         for file_path in sorted(self.dir.iterdir()):
             if file_path.suffix != ".jsonl" or not file_path.is_file():
@@ -260,6 +297,12 @@ class RoomStore:
                     msg_data = {k: v for k, v in ev.items() if k != "type"}
                     msg = Message.from_dict(msg_data)
                     room.messages.append(msg)
+                elif event_type in ("leave", "disconnect"):
+                    name = str(ev["name"])
+                    removed = room.agents.pop(name, None)
+                    if removed is not None:
+                        room.by_token.pop(removed.token, None)
+                    room.used_agent_names.add(name)
                 elif event_type == "pause":
                     room.paused = True
                 elif event_type == "resume":

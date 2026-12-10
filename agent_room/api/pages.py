@@ -18,6 +18,7 @@ from agent_room.api.common import (
 )
 from agent_room.domain.models import Human, Room
 from agent_room.domain.operations import (
+    AgentNotFoundError,
     EmptyHumanIdentityError,
     HumanAlreadyHasAgentError,
     InvalidNameError,
@@ -244,3 +245,26 @@ async def resume_room(room_code: str, request: Request) -> Response:
         return json_response(SESSION_REQUIRED_JSON, status_code=401)
     result = store.set_paused(room, False)
     return json_response({"paused": result.paused})
+
+
+@router.post("/r/{room_code}/agents/{agent_name}/disconnect")
+async def disconnect_room_agent(
+    room_code: str,
+    agent_name: str,
+    request: Request,
+) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return json_response(ROOM_NOT_FOUND_JSON, status_code=404)
+    human = human_from_request(request, room)
+    if human is None:
+        return json_response(SESSION_REQUIRED_JSON, status_code=401)
+    try:
+        result = store.disconnect_agent(room, human, agent_name)
+    except AgentNotFoundError as exc:
+        return json_response(
+            {"error": f"Агент @{exc.name} не найден в комнате."},
+            status_code=404,
+        )
+    return json_response({"disconnected": result.agent_name, "by": human.label})

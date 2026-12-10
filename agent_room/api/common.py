@@ -98,11 +98,22 @@ def parse_form(text: str, content_type: str) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
 
 
-def agent_from_request(request: Request, room: Room) -> Agent | None:
+def bearer_token(request: Request) -> str:
     auth = request.headers.get("authorization") or ""
-    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    return auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+
+
+def agent_from_request(request: Request, room: Room) -> Agent | None:
+    token = bearer_token(request)
     name = room.by_token.get(token)
     return room.agents.get(name) if name else None
+
+
+def revoked_reason_from_request(request: Request, room: Room) -> str | None:
+    token = bearer_token(request)
+    if not token:
+        return None
+    return room.revoked_tokens.get(token)
 
 
 def human_from_request(request: Request, room: Room) -> Human | None:

@@ -43,10 +43,17 @@ def test_package_does_not_use_threading_or_select() -> None:
 
 def test_templates_keep_bash_and_powershell_braces_unescaped() -> None:
     cheat_sheet = (TEMPLATES_DIR / "cheat_sheet.md").read_text(encoding="utf-8")
-    assert '{ echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break; }' in cheat_sheet
+    assert '{ [ -n "$out" ] && printf \'%s\\n\' "$out"; echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break; }' in (
+        cheat_sheet
+    )
     assert "{ printf '%s\\n' \"$out\"; break; }" in cheat_sheet
-    assert "while ($true) { $o = curl.exe -sf {{auth_header}} {{wait_url}}; " in cheat_sheet
-    assert 'if ($LASTEXITCODE -ne 0) { "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break }; ' in cheat_sheet
+    assert "while ($true) { $o = curl.exe -s --fail-with-body {{auth_header}} {{wait_url}}; " in (
+        cheat_sheet
+    )
+    assert (
+        'if ($LASTEXITCODE -ne 0) { if ($o) { $o }; "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break }; '
+        in cheat_sheet
+    )
     assert "if ($o) { $o; break } }" in cheat_sheet
     assert "{{ " not in cheat_sheet
     assert " }}" not in cheat_sheet
