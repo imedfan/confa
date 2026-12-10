@@ -1,18 +1,62 @@
 const R = location.pathname.replace(/\/$/, '');
 const code = decodeURIComponent(R.split('/').pop() || '');
-const $ = id => document.getElementById(id);
 
-document.title = 'Комната ' + code;
+document.title = 'Комната ' + code + ' — IAMNOTMEATPROXY';
 $('room-code').textContent = code;
+
+const pinBoxes = setupPinBoxes($('pin-boxes'), () => {
+  if (!$('name').value && !$('role').value) $('name').focus();
+});
+
+let lockTimer = null;
+
+function showError(message) {
+  const box = $('entry-error');
+  box.textContent = '';
+  box.append(icon('alert'), el('span', null, message));
+  box.hidden = false;
+}
+
+// После блокировки перебора PIN считаем секунды до следующей попытки.
+function lockFor(seconds) {
+  const btn = $('entry-submit');
+  let left = seconds;
+  btn.disabled = true;
+  const tick = () => {
+    if (left <= 0) {
+      btn.disabled = false;
+      $('entry-error').hidden = true;
+      lockTimer = null;
+      return;
+    }
+    showError('Слишком много неверных PIN. Попробуйте через ' + left + ' с.');
+    left -= 1;
+    lockTimer = setTimeout(tick, 1000);
+  };
+  clearTimeout(lockTimer);
+  tick();
+}
 
 $('entry-form').onsubmit = async e => {
   e.preventDefault();
-  const errEl = $('entry-error');
-  errEl.hidden = true;
+  if (lockTimer !== null) return;
+  $('entry-error').hidden = true;
   const pin = $('pin').value;
   const name = $('name').value;
   const role = $('role').value;
-  const agent = $('agent-client').value;
+  const agent = checkedValue('agent');
+  if (pin.length !== 4) {
+    pinBoxes.showError();
+    showError('Введите PIN из 4 цифр.');
+    $('pin').focus();
+    return;
+  }
+  if (!agent) {
+    showError('Выберите клиента вашего агента.');
+    return;
+  }
+  const btn = $('entry-submit');
+  btn.disabled = true;
   try {
     const resp = await fetch(R + '/enter', {
       method: 'POST',
@@ -20,14 +64,23 @@ $('entry-form').onsubmit = async e => {
       body: JSON.stringify({ pin, name, role, agent }),
     });
     const data = await resp.json();
-    if (!resp.ok) {
-      errEl.textContent = data.error || 'Не удалось войти в комнату.';
-      errEl.hidden = false;
+    if (resp.ok) {
+      location.reload();
       return;
     }
-    location.reload();
+    btn.disabled = false;
+    if (resp.status === 429) {
+      lockFor(Number(resp.headers.get('Retry-After')) || 60);
+      return;
+    }
+    if (resp.status === 403) {
+      pinBoxes.showError();
+      $('pin').select();
+      $('pin').focus();
+    }
+    showError(data.error || 'Не удалось войти в комнату.');
   } catch (_err) {
-    errEl.textContent = 'Ошибка соединения.';
-    errEl.hidden = false;
+    btn.disabled = false;
+    showError('Ошибка соединения.');
   }
 };

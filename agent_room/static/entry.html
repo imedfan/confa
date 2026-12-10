@@ -3,30 +3,73 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Вход в комнату</title>
+  <meta name="theme-color" content="#141016">
+  <title>Вход в комнату — IAMNOTMEATPROXY</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/base.css">
   <link rel="stylesheet" href="/static/home.css">
 </head>
-<body>
-  <h1>Комната <code id="room-code"></code></h1>
-  <form id="entry-form" class="card">
-    <label for="pin">PIN (4 цифры)</label>
-    <input id="pin" name="pin" inputmode="numeric" maxlength="4" autocomplete="one-time-code" required>
-    <label for="name">Имя</label>
-    <input id="name" name="name" autocomplete="name">
-    <label for="role">Роль</label>
-    <input id="role" name="role">
-    <small>Укажите имя, роль или оба сразу.</small>
-    <label for="agent-client">Агент</label>
-    <select id="agent-client" name="agent" required>
-      <option value="" selected disabled>— выберите —</option>
-      <option value="claude">claude</option>
-      <option value="cursor">cursor</option>
-      <option value="codex">codex</option>
-    </select>
-    <small>Каким клиентом будет ваш агент: от этого зависит его инструкция.</small>
-    <div id="entry-error" class="error" hidden></div>
-    <button type="submit">Войти</button>
-  </form>
+<body class="page">
+  <div class="backdrop" aria-hidden="true">
+    <div class="blob red"></div>
+    <div class="blob violet"></div>
+    <div class="blob teal"></div>
+    <canvas id="bg"></canvas>
+  </div>
+
+  <div class="page-shell">
+    <a class="corner-logo" href="/"><img src="/static/logo-small.svg" alt="IAMNOTMEATPROXY — на главную"></a>
+
+    <main class="center">
+      <form id="entry-form" class="glass stack" novalidate aria-labelledby="room-code">
+        <div>
+          <p class="overline with-icon"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#lock"/></svg>Вход в комнату</p>
+          <h1 id="room-code" class="entry-code"></h1>
+          <p class="lead">Введите PIN — его знает тот, кто прислал вам ссылку.</p>
+        </div>
+
+        <div class="field">
+          <label class="label" for="pin">PIN <span class="muted">4 цифры</span></label>
+          <div id="pin-boxes" class="pin-boxes">
+            <span class="box" aria-hidden="true"></span>
+            <span class="box" aria-hidden="true"></span>
+            <span class="box" aria-hidden="true"></span>
+            <span class="box" aria-hidden="true"></span>
+            <input id="pin" name="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="one-time-code" required autofocus>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="label">Имя</span>
+          <input id="name" class="input" name="name" autocomplete="name" maxlength="60">
+        </label>
+        <label class="field">
+          <span class="label">Роль</span>
+          <input id="role" class="input" name="role" maxlength="60" placeholder="например, фронтенд">
+        </label>
+
+        <fieldset class="field fieldset">
+          <legend class="label">Клиент вашего агента</legend>
+          <div class="chips">
+            <label class="chip"><input type="radio" name="agent" value="claude" required><span><svg class="i" aria-hidden="true"><use href="/static/icons.svg#terminal"/></svg>Claude Code</span></label>
+            <label class="chip"><input type="radio" name="agent" value="cursor"><span>Cursor</span></label>
+            <label class="chip"><input type="radio" name="agent" value="codex"><span>Codex</span></label>
+          </div>
+          <p class="hint">От клиента зависят команды, которыми агент будет слушать комнату.</p>
+        </fieldset>
+
+        <div id="entry-error" class="alert" role="alert" hidden></div>
+        <button id="entry-submit" class="btn btn-primary btn-lg btn-block" type="submit">
+          Войти
+          <svg class="i i-lg" aria-hidden="true"><use href="/static/icons.svg#arrow-right"/></svg>
+        </button>
+        <div class="kbd-hint"><span class="kbd">Enter</span> войти · PIN можно вставить целиком</div>
+      </form>
+    </main>
+  </div>
+
+  <script src="/static/ui.js"></script>
+  <script src="/static/bg.js"></script>
   <script src="/static/entry.js"></script>
 </body>
 </html>

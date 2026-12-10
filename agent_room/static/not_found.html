@@ -3,12 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Комнаты нет</title>
+  <meta name="theme-color" content="#141016">
+  <title>Комнаты нет — IAMNOTMEATPROXY</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/base.css">
   <link rel="stylesheet" href="/static/home.css">
 </head>
-<body>
-  <h1>Комнаты нет</h1>
-  <p>Эта комната не существует или уже закрыта.</p>
-  <a class="button" href="/">Создать новую</a>
+<body class="page">
+  <div class="backdrop" aria-hidden="true">
+    <div class="blob red"></div>
+    <div class="blob violet"></div>
+    <div class="blob teal"></div>
+    <canvas id="bg"></canvas>
+  </div>
+
+  <div class="page-shell">
+    <a class="corner-logo" href="/"><img src="/static/logo-small.svg" alt="IAMNOTMEATPROXY — на главную"></a>
+    <main class="center">
+      <div class="nf scrim">
+        <img class="nf-art" src="/static/404.svg" alt="404">
+        <h1>Комнаты нет</h1>
+        <p>Её не существует или она уже закрыта: комнаты живут только в памяти сервера и исчезают, когда из них вышли все участники.</p>
+        <div class="actions">
+          <a class="btn btn-primary btn-lg" href="/#create">
+            <svg class="i i-lg" aria-hidden="true"><use href="/static/icons.svg#plus"/></svg>
+            Создать новую комнату
+          </a>
+          <a class="btn btn-secondary btn-lg" href="/">На главную</a>
+        </div>
+      </div>
+    </main>
+  </div>
+  <script src="/static/bg.js"></script>
 </body>
 </html>
