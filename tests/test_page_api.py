@@ -49,15 +49,22 @@ def test_feed_since_and_room_state(client: TestClient) -> None:
         "name": "Артём",
         "role": "бэк",
         "label": "Артём (бэк)",
+        "agent_client": "claude",
         "agent": "alice",
     }
     assert data["can_invite"] is False
     assert data["humans"] == [
-        {"name": "Артём", "role": "бэк", "label": "Артём (бэк)", "agent": "alice"}
+        {
+            "name": "Артём",
+            "role": "бэк",
+            "label": "Артём (бэк)",
+            "agent_client": "claude",
+            "agent": "alice",
+        }
     ]
     assert len(data["agents"]) == 1
     assert data["agents"][0]["name"] == "alice"
-    assert data["agents"][0]["human"] == "Артём (бэк)"
+    assert data["agents"][0]["human"] == "claude — Артём (бэк)"
     assert data["agents"][0]["mine"] is True
     assert data["agents"][0]["listening"] is False
     assert data["agents"][0]["status"] == "занят"
@@ -135,7 +142,7 @@ def test_pause_and_resume_wake_waiting_agent_via_all(make_app) -> None:
             pin = created["pin"]
             enter_resp = await client.post(
                 f"/r/{code}/enter",
-                json={"pin": pin, "name": "Артём", "role": "бэк"},
+                json={"agent": "claude", "pin": pin, "name": "Артём", "role": "бэк"},
             )
             assert enter_resp.status_code == 200
 

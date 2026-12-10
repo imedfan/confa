@@ -32,7 +32,7 @@ async def _async_setup_room(
     for idx, name in enumerate(names):
         enter_resp = await client.post(
             f"/r/{room_code}/enter",
-            json={"pin": pin, "name": f"Участник {idx + 1}", "role": "команда"},
+            json={"agent": "claude", "pin": pin, "name": f"Участник {idx + 1}", "role": "команда"},
         )
         assert enter_resp.status_code == 200
         inv_resp = await client.post(f"/r/{room_code}/invite", json={"name": name})
@@ -109,11 +109,11 @@ def test_wait_addressing_mentions_all_reply_to_and_no_self_delivery(
     # Flush initial join announcements for alice & bob
     alice_joins = client.get(f"/r/{room_id}/wait?timeout=0&settle=0", headers=auth_a).json()
     assert [m["text"] for m in alice_joins["messages"]] == [
-        "@bob вошёл — Ольга (фронт)",
-        "@charlie вошёл — Иван (тест)",
+        "@bob вошёл — claude — Ольга (фронт)",
+        "@charlie вошёл — claude — Иван (тест)",
     ]
     bob_joins = client.get(f"/r/{room_id}/wait?timeout=0&settle=0", headers=auth_b).json()
-    assert [m["text"] for m in bob_joins["messages"]] == ["@charlie вошёл — Иван (тест)"]
+    assert [m["text"] for m in bob_joins["messages"]] == ["@charlie вошёл — claude — Иван (тест)"]
 
     # 1) alice mentions @BOB (case-insensitive)
     r_mention = client.post(f"/r/{room_id}/msg", headers=auth_a, content="@BOB вопрос".encode())
@@ -152,7 +152,7 @@ def test_wait_addressing_mentions_all_reply_to_and_no_self_delivery(
     assert bob_text.status_code == 200
     bob_lines = bob_text.text.strip().splitlines()
     assert len(bob_lines) == 3
-    assert "@alice — Артём (бэк): @BOB вопрос" in bob_lines[0]
+    assert "@alice — claude — Артём (бэк): @BOB вопрос" in bob_lines[0]
     assert "@all общий" in bob_lines[1]
     assert re.search(rf"ответ на #{bob_msg_id} @bob: «мысль без адреса»\): согласен$", bob_lines[2])
 

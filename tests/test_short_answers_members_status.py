@@ -26,7 +26,7 @@ def test_me_returns_short_5_to_7_lines_without_rules(make_app) -> None:
             assert (
                 await client.post(
                     f"/r/{code}/enter",
-                    json={"pin": pin, "name": "Артём", "role": "бэк"},
+                    json={"agent": "claude", "pin": pin, "name": "Артём", "role": "бэк"},
                 )
             ).status_code == 200
             inv_fox = (await client.post(f"/r/{code}/invite", json={"name": "fox"})).json()
@@ -38,7 +38,7 @@ def test_me_returns_short_5_to_7_lines_without_rules(make_app) -> None:
             assert (
                 await client.post(
                     f"/r/{code}/enter",
-                    json={"pin": pin, "name": "Ольга", "role": "фронт"},
+                    json={"agent": "claude", "pin": pin, "name": "Ольга", "role": "фронт"},
                 )
             ).status_code == 200
             inv_owl = (await client.post(f"/r/{code}/invite", json={"name": "owl"})).json()
@@ -146,7 +146,10 @@ def test_members_lists_agents_with_human_and_status_and_requires_token(make_app)
             pin = r1["pin"]
 
             assert (
-                await c1.post(f"/r/{code}/enter", json={"pin": pin, "name": "Артём", "role": "бэк"})
+                await c1.post(
+                    f"/r/{code}/enter",
+                    json={"agent": "claude", "pin": pin, "name": "Артём", "role": "бэк"},
+                )
             ).status_code == 200
             inv_fox = (await c1.post(f"/r/{code}/invite", json={"name": "fox"})).json()
             tok_fox = TOKEN_RE.search(
@@ -155,7 +158,10 @@ def test_members_lists_agents_with_human_and_status_and_requires_token(make_app)
             auth_fox = {"Authorization": f"Bearer {tok_fox}"}
 
             assert (
-                await c2.post(f"/r/{code}/enter", json={"pin": pin, "name": "Ольга", "role": ""})
+                await c2.post(
+                    f"/r/{code}/enter",
+                    json={"agent": "claude", "pin": pin, "name": "Ольга", "role": ""},
+                )
             ).status_code == 200
             inv_owl = (await c2.post(f"/r/{code}/invite", json={"name": "owl"})).json()
             tok_owl = TOKEN_RE.search(
@@ -167,7 +173,7 @@ def test_members_lists_agents_with_human_and_status_and_requires_token(make_app)
             assert (
                 await c2.post(
                     f"/r/{r2['code']}/enter",
-                    json={"pin": r2["pin"], "name": "Иван", "role": "тест"},
+                    json={"agent": "claude", "pin": r2["pin"], "name": "Иван", "role": "тест"},
                 )
             ).status_code == 200
             inv_other = (await c2.post(f"/r/{r2['code']}/invite", json={"name": "bear"})).json()
@@ -194,7 +200,9 @@ def test_members_lists_agents_with_human_and_status_and_requires_token(make_app)
             before = await c1.get(f"/r/{code}/members", headers=auth_fox)
             assert before.status_code == 200
             assert before.headers["content-type"].startswith("text/plain")
-            assert before.text == ("@fox — Артём (бэк) — занят\n@owl — Ольга — занят\n")
+            assert before.text == (
+                "@fox — claude — Артём (бэк) — занят\n@owl — claude — Ольга — занят\n"
+            )
 
             # Flush owl's queue (none) and start waiting as owl
             wait_owl = asyncio.create_task(
@@ -204,13 +212,17 @@ def test_members_lists_agents_with_human_and_status_and_requires_token(make_app)
 
             during = await c1.get(f"/r/{code}/members", headers=auth_fox)
             assert during.status_code == 200
-            assert during.text == ("@fox — Артём (бэк) — занят\n@owl — Ольга — слушает\n")
+            assert during.text == (
+                "@fox — claude — Артём (бэк) — занят\n@owl — claude — Ольга — слушает\n"
+            )
 
             await wait_owl
 
             after = await c1.get(f"/r/{code}/members", headers=auth_fox)
             assert after.status_code == 200
-            assert after.text == ("@fox — Артём (бэк) — занят\n@owl — Ольга — занят\n")
+            assert after.text == (
+                "@fox — claude — Артём (бэк) — занят\n@owl — claude — Ольга — занят\n"
+            )
 
     asyncio.run(scenario())
 
@@ -229,7 +241,10 @@ def test_status_change_creates_no_messages_and_does_not_wake_other_agents(make_a
             pin = created["pin"]
 
             assert (
-                await c1.post(f"/r/{code}/enter", json={"pin": pin, "name": "Артём", "role": "бэк"})
+                await c1.post(
+                    f"/r/{code}/enter",
+                    json={"agent": "claude", "pin": pin, "name": "Артём", "role": "бэк"},
+                )
             ).status_code == 200
             inv_fox = (await c1.post(f"/r/{code}/invite", json={"name": "fox"})).json()
             tok_fox = TOKEN_RE.search(
@@ -239,7 +254,8 @@ def test_status_change_creates_no_messages_and_does_not_wake_other_agents(make_a
 
             assert (
                 await c2.post(
-                    f"/r/{code}/enter", json={"pin": pin, "name": "Ольга", "role": "фронт"}
+                    f"/r/{code}/enter",
+                    json={"agent": "claude", "pin": pin, "name": "Ольга", "role": "фронт"},
                 )
             ).status_code == 200
             inv_owl = (await c2.post(f"/r/{code}/invite", json={"name": "owl"})).json()
@@ -325,7 +341,12 @@ def test_post_msg_warns_about_busy_recipients_and_unknown_mentions(make_app) -> 
                 assert (
                     await c.post(
                         f"/r/{code}/enter",
-                        json={"pin": pin, "name": human_name, "role": human_role},
+                        json={
+                            "agent": "claude",
+                            "pin": pin,
+                            "name": human_name,
+                            "role": human_role,
+                        },
                     )
                 ).status_code == 200
                 inv = (await c.post(f"/r/{code}/invite", json={"name": agent_name})).json()
@@ -453,7 +474,7 @@ def test_agent_api_errors_are_single_line_with_hint_and_no_rules(make_app) -> No
             assert (
                 await client.post(
                     f"/r/{code}/enter",
-                    json={"pin": pin, "name": "Артём", "role": "бэк"},
+                    json={"agent": "claude", "pin": pin, "name": "Артём", "role": "бэк"},
                 )
             ).status_code == 200
             inv = (await client.post(f"/r/{code}/invite", json={"name": "fox"})).json()

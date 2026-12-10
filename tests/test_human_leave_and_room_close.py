@@ -30,7 +30,7 @@ async def _enter_and_join(
 ) -> tuple[str, str]:
     enter_resp = await client.post(
         f"/r/{code}/enter",
-        json={"pin": pin, "name": human_name, "role": human_role},
+        json={"agent": "claude", "pin": pin, "name": human_name, "role": human_role},
     )
     assert enter_resp.status_code == 200
     payload = {"name": agent_name} if agent_name else {}
@@ -128,7 +128,7 @@ def test_human_exit_button_removes_human_and_agent_with_all_and_410(make_app) ->
             # Olga and @owl are gone from /members and /feed
             members = await c1.get(f"/r/{code}/members", headers=auth_fox)
             assert members.status_code == 200
-            assert members.text == "@fox — Артём (бэк) — занят\n"
+            assert members.text == "@fox — claude — Артём (бэк) — занят\n"
 
             feed = (await c1.get(f"/r/{code}/feed")).json()
             assert [h["label"] for h in feed["humans"]] == ["Артём (бэк)"]
@@ -161,12 +161,15 @@ def test_human_exit_without_agent_announces_without_all_and_does_not_wake_agent(
             auth_fox = {"Authorization": f"Bearer {tok_fox}"}
 
             assert (
-                await c2.post(f"/r/{code}/enter", json={"pin": pin, "name": "Ольга", "role": ""})
+                await c2.post(
+                    f"/r/{code}/enter",
+                    json={"agent": "claude", "pin": pin, "name": "Ольга", "role": ""},
+                )
             ).status_code == 200
             assert (
                 await c3.post(
                     f"/r/{code}/enter",
-                    json={"pin": pin, "name": "@fox @all", "role": "тест"},
+                    json={"agent": "claude", "pin": pin, "name": "@fox @all", "role": "тест"},
                 )
             ).status_code == 200
 
@@ -689,7 +692,10 @@ def test_state_changes_recheck_room_and_auth_after_async_body_read(make_app) -> 
             created2 = (await c1.post("/rooms", json={})).json()
             code2, pin2 = created2["code"], created2["pin"]
             assert (
-                await c1.post(f"/r/{code2}/enter", json={"pin": pin2, "name": "Артём", "role": ""})
+                await c1.post(
+                    f"/r/{code2}/enter",
+                    json={"agent": "claude", "pin": pin2, "name": "Артём", "role": ""},
+                )
             ).status_code == 200
             inv2 = (await c1.post(f"/r/{code2}/invite", json={"name": "fox"})).json()
             inv2_path = invite_path_from_url(inv2["link"])

@@ -15,6 +15,7 @@ MENTION_RE = re.compile(
     re.IGNORECASE,
 )
 RESERVED_NAMES = frozenset({"all", "system"})
+AGENT_CLIENTS: tuple[str, ...] = ("claude", "cursor", "codex")
 STATUS_LISTENING = "слушает"
 STATUS_BUSY = "занят"
 REVOKED_AGENT_LEFT = "agent_left"
@@ -68,10 +69,6 @@ class Human:
             return f"{self.name} ({self.role})"
         return self.name or self.role
 
-    @property
-    def agent_owner_label(self) -> str:
-        return f"{self.agent_client} — {self.label}" if self.agent_client else self.label
-
 
 @dataclass
 class Invitation:
@@ -79,6 +76,7 @@ class Invitation:
     human_session_id: str
     suggested_name: str
     created: float
+    agent_client: str = ""
     status: str = "active"
     agent_name: str | None = None
 
@@ -91,6 +89,7 @@ class Agent:
     human_label: str
     joined: float
     last_seen: float
+    client: str = ""
     cursor: int = 0
     gen: int = 0
     listening: int = 0
@@ -170,6 +169,7 @@ def new_agent(
     human_session_id: str,
     human_label: str,
     ts: float | None = None,
+    client: str = "",
 ) -> Agent:
     now = ts if ts is not None else time.time()
     return Agent(
@@ -177,6 +177,11 @@ def new_agent(
         token=token,
         human_session_id=human_session_id,
         human_label=human_label,
+        client=client,
         joined=now,
         last_seen=now,
     )
+
+
+def agent_owner_label(client: str, human_label: str) -> str:
+    return f"{client} — {human_label}" if client else human_label

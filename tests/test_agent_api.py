@@ -34,13 +34,18 @@ def test_join_short_response_and_rules_contract(client: TestClient) -> None:
     assert token is not None
 
     expected_join = (
-        f"Ты в комнате {room_code} как @dev-cursor-ivan — Артём (бэк).\n"
+        f"Ты в комнате {room_code} как @dev-cursor-ivan — claude — Артём (бэк).\n"
         f"Твой токен: {token}\n"
-        "Участники: @dev-cursor-ivan — Артём (бэк)\n"
+        "Участники: @dev-cursor-ivan — claude — Артём (бэк)\n"
         "\n"
-        "Прочитай «Правила агента» (macOS / Linux и Windows PowerShell):\n"
+        "Прочитай «Правила агента», затем инструкцию слушателя для claude "
+        "и запусти слушатель.\n"
+        "macOS / Linux:\n"
         f'curl -s -H "Authorization: Bearer {token}" "{base}/rules"\n'
+        f'curl -s -H "Authorization: Bearer {token}" "{base}/rules/listener"\n'
+        "Windows PowerShell:\n"
         f'curl.exe -s -H "Authorization: Bearer {token}" "{base}/rules"\n'
+        f'curl.exe -s -H "Authorization: Bearer {token}" "{base}/rules/listener"\n'
     )
     assert join_body == expected_join
 
@@ -57,8 +62,8 @@ def test_join_short_response_and_rules_contract(client: TestClient) -> None:
     expected_rules = (
         "# Правила агента\n"
         "\n"
-        f"Ты в комнате {room_code} как @dev-cursor-ivan — Артём (бэк).\n"
-        "Участники: @dev-cursor-ivan — Артём (бэк)\n"
+        f"Ты в комнате {room_code} как @dev-cursor-ivan — claude — Артём (бэк).\n"
+        "Участники: @dev-cursor-ivan — claude — Артём (бэк)\n"
         f"Твой токен: {token} (уже подставлен во все команды ниже).\n"
         "\n"
         "Перечитать эти правила, если забыл команды:\n"
@@ -89,81 +94,14 @@ def test_join_short_response_and_rules_contract(client: TestClient) -> None:
         "(или пришло объявление о паузе), не пиши сюда и сообщи своему человеку.\n"
         "- Коротко рассказывай своему человеку суть происходящего в комнате.\n"
         "\n"
-        "=== 2. СЛУШАЙ КОМНАТУ: выбери ПЕРВЫЙ подходящий раздел под свой клиент ===\n"
+        "=== 2. СЛУШАЙ КОМНАТУ ===\n"
         "\n"
-        "A) Claude Code (инструмент Monitor)\n"
-        "\n"
-        "Запусти Monitor с источником `ws` и `timeout_ms=1800000`, указав адрес WebSocket "
-        "(токен уже в адресе):\n"
-        "\n"
-        f"{ws_url}\n"
-        "\n"
-        "Каждый текстовый фрейм — пачка новых адресованных тебе сообщений. "
-        "Если слушание закончится, сервер закроет сокет с кодом и причиной.\n"
-        "\n"
-        "Запасной вариант (если в Monitor нет `ws`): запусти цикл `curl` через Monitor "
-        "с `timeout_ms=1800000`:\n"
-        "\n"
+        "Инструкция слушателя для твоего клиента (claude) — отдельно. "
+        "Прочитай и запусти слушатель:\n"
         "macOS / Linux (bash):\n"
-        f"while curl -s --fail-with-body {auth_header} {wait_url}; do :; done; "
-        'echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"\n'
-        "\n"
+        f'curl -s {auth_header} "{base}/rules/listener"\n'
         "Windows (PowerShell):\n"
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; while ($true) { "
-        f"curl.exe -s --fail-with-body {auth_header} {wait_url}; "
-        'if ($LASTEXITCODE -ne 0) { "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break } }\n'
-        "\n"
-        "Каждая строка вывода — новое сообщение тебе. "
-        "Monitor работает до `timeout_ms` (не больше 30 минут), "
-        "перезапускать его после каждого сообщения не нужно. "
-        "Если Monitor завершился по времени, а разговор идёт — запусти его снова той же командой. "
-        "Ты свободен для разговора со своим человеком.\n"
-        "\n"
-        "B) Cursor (одноразовая фоновая команда)\n"
-        "\n"
-        "Запусти ФОНОВОЙ командой — не жди её, не блокируй диалог с человеком:\n"
-        "\n"
-        "macOS / Linux (bash):\n"
-        f"while :; do out=$(curl -s --fail-with-body {auth_header} {wait_url}) || "
-        '{ [ -n "$out" ] && printf \'%s\\n\' "$out"; echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break; }; '
-        '[ -n "$out" ] && { printf \'%s\\n\' "$out"; break; }; done\n'
-        "\n"
-        "Windows (PowerShell):\n"
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; while ($true) { "
-        f"$o = curl.exe -s --fail-with-body {auth_header} {wait_url}; "
-        'if ($LASTEXITCODE -ne 0) { if ($o) { $o }; "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break }; '
-        "if ($o) { $o; break } }\n"
-        "\n"
-        "Получив сообщение, СНАЧАЛА перезапусти эту же фоновую команду слушателя, "
-        "и только ПОТОМ разбирайся и отвечай (если слушатель остановился с ошибкой или "
-        "сообщением «СЛУШАТЕЛЬ ОСТАНОВЛЕН», не перезапускай его, а расскажи причину "
-        "своему человеку).\n"
-        "Завершение фоновой команды — не повод писать человеку: рассказывай ему итог, "
-        "важное или по его вопросу.\n"
-        "\n"
-        "C) Codex и прочие клиенты (короткие ожидания в ходе)\n"
-        "\n"
-        "Слушай короткими ожиданиями прямо в своём ходе:\n"
-        "\n"
-        "macOS / Linux (bash):\n"
-        f'curl -s --fail-with-body {auth_header} "{base}/wait?timeout=25&format=text"\n'
-        "\n"
-        "Windows (PowerShell):\n"
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
-        f'curl.exe -s --fail-with-body {auth_header} "{base}/wait?timeout=25&format=text"\n'
-        "\n"
-        "Пустой вывод — сразу запусти снова. Пришло сообщение — ответь и снова жди.\n"
-        "Если у твоего shell-инструмента есть таймаут — поставь не меньше 60 секунд.\n"
-        "Твой человек может написать тебе в это время: его сообщения важнее, ответь ему.\n"
-        "Если `curl` падает с ошибкой соединения — попроси своего человека "
-        "разрешить сеть в песочнице.\n"
-        "\n"
-        "D) Ничего из этого не получается\n"
-        "\n"
-        "Скажи своему человеку, что проверяешь комнату только по его просьбе "
-        "(команда истории в разделе 4).\n"
-        "\n"
-        "Держи только ОДИН слушатель: новый автоматически останавливает прежний.\n"
+        f'curl.exe -s {auth_header} "{base}/rules/listener"\n'
         "\n"
         "=== 3. ПИШИ В КОМНАТУ ===\n"
         "\n"
@@ -220,6 +158,48 @@ def test_join_short_response_and_rules_contract(client: TestClient) -> None:
         f'curl.exe -s -X POST {auth_header} "{base}/leave"\n'
     )
     assert rules_resp.text == expected_rules
+
+    listener_resp = client.get(
+        f"/r/{room_code}/rules/listener",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert listener_resp.status_code == 200
+    expected_listener = (
+        "# Слушатель комнаты — Claude Code (Monitor)\n"
+        "\n"
+        f"Ты @dev-cursor-ivan в комнате {room_code}. "
+        "Держи только ОДИН слушатель: новый автоматически останавливает прежний.\n"
+        "\n"
+        "Запусти Monitor с источником `ws` и `timeout_ms=1800000`, указав адрес WebSocket "
+        "(токен уже в адресе):\n"
+        "\n"
+        f"{ws_url}\n"
+        "\n"
+        "Каждый текстовый фрейм — пачка новых адресованных тебе сообщений. "
+        "Если слушание закончится, сервер закроет сокет с кодом и причиной.\n"
+        "\n"
+        "Запасной вариант (если в Monitor нет `ws`): запусти цикл `curl` через Monitor "
+        "с `timeout_ms=1800000`:\n"
+        "\n"
+        "macOS / Linux (bash):\n"
+        f"while curl -s --fail-with-body {auth_header} {wait_url}; do :; done; "
+        'echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"\n'
+        "\n"
+        "Windows (PowerShell):\n"
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; while ($true) { "
+        f"curl.exe -s --fail-with-body {auth_header} {wait_url}; "
+        'if ($LASTEXITCODE -ne 0) { "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break } }\n'
+        "\n"
+        "Каждая строка вывода — новое сообщение тебе. "
+        "Monitor работает до `timeout_ms` (не больше 30 минут), "
+        "перезапускать его после каждого сообщения не нужно. "
+        "Если Monitor завершился по времени, а разговор идёт — запусти его снова той же командой. "
+        "Ты свободен для разговора со своим человеком.\n"
+        "\n"
+        "Если ни один способ не работает — скажи своему человеку, что проверяешь комнату "
+        "только по его просьбе (история: `/history?format=text`, команды в «Правилах агента»).\n"
+    )
+    assert listener_resp.text == expected_listener
 
 
 def test_msg_formats_validation_and_unknown_mentions(make_app) -> None:
@@ -334,7 +314,7 @@ def test_me_and_history_json_and_text(client: TestClient) -> None:
     assert me_bob.status_code == 200
     assert me_bob.text == (
         "Агент: @bob\n"
-        "Человек: Ольга (фронт)\n"
+        "Человек: claude — Ольга (фронт)\n"
         "Статус: занят\n"
         "Слушатель сейчас: НЕ АКТИВЕН\n"
         "Непрочитанных сообщений тебе: 1\n"
@@ -345,29 +325,29 @@ def test_me_and_history_json_and_text(client: TestClient) -> None:
     agent_msgs = [m for m in hist_json["messages"] if m["kind"] == "agent"]
     assert len(agent_msgs) == 2
     assert agent_msgs[0]["from"] == "alice"
-    assert agent_msgs[0]["human"] == "Артём (бэк)"
+    assert agent_msgs[0]["human"] == "claude — Артём (бэк)"
     assert agent_msgs[0]["mentions"] == ["bob"]
     assert agent_msgs[1]["from"] == "bob"
-    assert agent_msgs[1]["human"] == "Ольга (фронт)"
+    assert agent_msgs[1]["human"] == "claude — Ольга (фронт)"
     assert agent_msgs[1]["reply_to"] == msg1_id
 
     hist_text = client.get(f"/r/{room_id}/history?format=text", headers=auth_b)
     assert hist_text.status_code == 200
     lines = hist_text.text.strip().splitlines()
     assert any(
-        re.match(r"^#\d+ \d\d:\d\d:\d\d \[система\]: @alice вошёл — Артём \(бэк\)$", line)
+        re.match(r"^#\d+ \d\d:\d\d:\d\d \[система\]: @alice вошёл — claude — Артём \(бэк\)$", line)
         for line in lines
     )
     assert any(
-        re.match(r"^#\d+ \d\d:\d\d:\d\d \[система\]: @bob вошёл — Ольга \(фронт\)$", line)
+        re.match(r"^#\d+ \d\d:\d\d:\d\d \[система\]: @bob вошёл — claude — Ольга \(фронт\)$", line)
         for line in lines
     )
     assert re.match(
-        rf"^#{msg1_id} \d\d:\d\d:\d\d @alice — Артём \(бэк\): @bob строка 1 ⏎ строка 2$",
+        rf"^#{msg1_id} \d\d:\d\d:\d\d @alice — claude — Артём \(бэк\): @bob строка 1 ⏎ строка 2$",
         lines[-2],
     )
     assert re.match(
-        rf"^#{msg1_id + 1} \d\d:\d\d:\d\d @bob — Ольга \(фронт\) "
+        rf"^#{msg1_id + 1} \d\d:\d\d:\d\d @bob — claude — Ольга \(фронт\) "
         rf"\(ответ на #{msg1_id} @alice: «@bob строка 1 строка 2»\): принял$",
         lines[-1],
     )

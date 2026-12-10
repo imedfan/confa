@@ -37,7 +37,12 @@ def test_enter_with_pin_sets_cookie_and_refresh_skips_pin(make_app) -> None:
         resp = enter_human(client, code, pin, name="Артём", role="бэк")
         assert resp.status_code == 200
         assert resp.json() == {
-            "human": {"name": "Артём", "role": "бэк", "agent_client": "", "label": "Артём (бэк)"},
+            "human": {
+                "name": "Артём",
+                "role": "бэк",
+                "agent_client": "claude",
+                "label": "Артём (бэк)",
+            },
         }
         session_cookie = resp.cookies.get("room_session")
         assert session_cookie
@@ -54,7 +59,7 @@ def test_enter_with_pin_sets_cookie_and_refresh_skips_pin(make_app) -> None:
         with TestClient(app) as second_client:
             form_resp = second_client.post(
                 f"/r/{code}/enter",
-                data={"pin": pin, "name": "Ольга", "role": "фронт"},
+                data={"pin": pin, "name": "Ольга", "role": "фронт", "agent": "cursor"},
             )
             assert form_resp.status_code == 200
             second_cookie = form_resp.cookies.get("room_session")
@@ -83,6 +88,12 @@ def test_enter_rejects_missing_identity_wrong_pin_and_unknown_room(client: TestC
         resp = client.post(f"/r/{code}/enter", json=payload)
         assert resp.status_code == 400
         assert "room_session" not in resp.cookies
+
+    for agent in ("", "gemini"):
+        no_client = enter_human(client, code, pin, name="Ольга", agent=agent)
+        assert no_client.status_code == 400
+        assert no_client.json() == {"error": "Выберите агента: claude, cursor или codex."}
+        assert "room_session" not in no_client.cookies
 
     ok = enter_human(client, code, pin, name="Ольга", role="")
     assert ok.status_code == 200
@@ -219,7 +230,7 @@ def test_human_entry_in_history_without_all_does_not_wake_agent(make_app) -> Non
             assert (
                 await client.post(
                     f"/r/{code}/enter",
-                    json={"pin": pin, "name": "Артём", "role": "бэк"},
+                    json={"agent": "claude", "pin": pin, "name": "Артём", "role": "бэк"},
                 )
             ).status_code == 200
             inv_resp = await client.post(f"/r/{code}/invite", json={"name": "alice"})
@@ -238,13 +249,13 @@ def test_human_entry_in_history_without_all_does_not_wake_agent(make_app) -> Non
 
             enter_olga = await client.post(
                 f"/r/{code}/enter",
-                json={"pin": pin, "name": "Ольга", "role": "фронт"},
+                json={"agent": "claude", "pin": pin, "name": "Ольга", "role": "фронт"},
             )
             assert enter_olga.status_code == 200
 
             enter_tricky = await client.post(
                 f"/r/{code}/enter",
-                json={"pin": pin, "name": "@alice @all", "role": "тест"},
+                json={"agent": "claude", "pin": pin, "name": "@alice @all", "role": "тест"},
             )
             assert enter_tricky.status_code == 200
 
@@ -295,7 +306,12 @@ def test_agent_client_from_entry_is_shown_next_to_agent_everywhere(make_app) -> 
         code, pin = created["code"], created["pin"]
         entered = c1.post(
             f"/r/{code}/enter",
-            json={"pin": pin, "name": "Коля", "role": "фронт", "agent": "  cursor "},
+            json={
+                "pin": pin,
+                "name": "Коля",
+                "role": "фронт",
+                "agent": "  cursor ",
+            },
         )
         assert entered.json()["human"]["agent_client"] == "cursor"
         _, _, tok_owl = join_via_invite(c1, issue_invite(c1, code, name="owl")["link"])
@@ -307,11 +323,11 @@ def test_agent_client_from_entry_is_shown_next_to_agent_everywhere(make_app) -> 
 
         history = c1.get(f"/r/{code}/history?format=text", headers=auth_owl).text
         assert "@owl вошёл — cursor — Коля (фронт)" in history
-        assert "@fox вошёл — Артём (бэк)" in history
+        assert "@fox вошёл — claude — Артём (бэк)" in history
 
         members = c1.get(f"/r/{code}/members", headers=auth_owl).text
         assert "@owl — cursor — Коля (фронт) — " in members
-        assert "@fox — Артём (бэк) — " in members
+        assert "@fox — claude — Артём (бэк) — " in members
 
         c1.post(f"/r/{code}/msg", headers=auth_owl, content="@fox привет".encode())
         waited = c2.get(f"/r/{code}/wait?timeout=0&settle=0&format=text", headers=auth_fox)

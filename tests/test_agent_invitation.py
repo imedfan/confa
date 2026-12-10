@@ -70,7 +70,7 @@ def test_reissue_invitation_cancels_previous_invitation(client: TestClient) -> N
 
     new_post = client.post(_path_from_url(second["link"]))
     assert new_post.status_code == 200
-    assert "@owl — Артём (бэк)" in new_post.text
+    assert "@owl — claude — Артём (бэк)" in new_post.text
 
 
 def test_cannot_issue_invitation_while_human_has_agent_in_room(make_app) -> None:
@@ -162,7 +162,7 @@ def test_post_join_name_selection_validation_and_short_response(make_app) -> Non
         joined1 = human_one.post(inv1_path)
         assert joined1.status_code == 200
         assert joined1.headers["content-type"].startswith("text/plain")
-        assert "@fox — Артём (бэк)" in joined1.text
+        assert "@fox — claude — Артём (бэк)" in joined1.text
         tok1_match = TOKEN_RE.search(joined1.text)
         assert tok1_match is not None
         rules_match = RULES_URL_RE.search(joined1.text)
@@ -185,8 +185,8 @@ def test_post_join_name_selection_validation_and_short_response(make_app) -> Non
 
         joined2 = human_two.post(inv2_path, data={"name": "  @Wolf-7 "})
         assert joined2.status_code == 200
-        assert "@wolf-7 — Ольга (фронт)" in joined2.text
-        assert "@fox — Артём (бэк)" in joined2.text
+        assert "@wolf-7 — claude — Ольга (фронт)" in joined2.text
+        assert "@fox — claude — Артём (бэк)" in joined2.text
         assert TOKEN_RE.search(joined2.text) is not None
 
 
@@ -214,7 +214,7 @@ def test_reconnect_with_token_rejects_used_without_token_and_forbids_rename(make
         reconnect_no_name = human_one.post(inv1_path, headers=auth_fox)
         assert reconnect_no_name.status_code == 200
         assert TOKEN_RE.search(reconnect_no_name.text).group(1) == tok_fox
-        assert "@fox — Артём (бэк)" in reconnect_no_name.text
+        assert "@fox — claude — Артём (бэк)" in reconnect_no_name.text
 
         reconnect_same_name = human_one.post(inv1_path, data={"name": "@FOX"}, headers=auth_fox)
         assert reconnect_same_name.status_code == 200
@@ -267,11 +267,15 @@ def test_agent_join_announces_with_all_and_wakes_other_agents(make_app) -> None:
             code = created["code"]
             pin = created["pin"]
             assert (
-                await c1.post(f"/r/{code}/enter", json={"pin": pin, "name": "Артём", "role": "бэк"})
+                await c1.post(
+                    f"/r/{code}/enter",
+                    json={"agent": "claude", "pin": pin, "name": "Артём", "role": "бэк"},
+                )
             ).status_code == 200
             assert (
                 await c2.post(
-                    f"/r/{code}/enter", json={"pin": pin, "name": "Ольга", "role": "фронт"}
+                    f"/r/{code}/enter",
+                    json={"agent": "claude", "pin": pin, "name": "Ольга", "role": "фронт"},
                 )
             ).status_code == 200
 
@@ -305,7 +309,7 @@ def test_agent_join_announces_with_all_and_wakes_other_agents(make_app) -> None:
             msgs = woke.json()["messages"]
             assert len(msgs) == 1
             assert msgs[0]["kind"] == "system"
-            assert msgs[0]["text"] == "@owl вошёл — Ольга (фронт)"
+            assert msgs[0]["text"] == "@owl вошёл — claude — Ольга (фронт)"
             assert msgs[0]["mentions"] == ["all"]
 
             # Owl also does not get its own join announcement
@@ -353,7 +357,7 @@ def test_agent_rules_require_token_and_substitute_address_and_token(make_app) ->
         assert rules.headers["content-type"].startswith("text/plain")
         assert f"http://10.0.0.5:8787/r/{r1['code']}" in rules.text
         assert tok1 in rules.text
-        assert "@fox — Артём (бэк)" in rules.text
+        assert "@fox — claude — Артём (бэк)" in rules.text
         assert "{{" not in rules.text
         assert "}}" not in rules.text
 
@@ -410,7 +414,7 @@ def test_history_requires_room_agent_token_and_shows_human_next_to_agent(make_ap
         assert hist.status_code == 200
         lines = hist.text.strip().splitlines()
         assert any(
-            re.match(r"^#\d+ \d\d:\d\d:\d\d @fox — Артём \(бэк\): привет всем$", line)
+            re.match(r"^#\d+ \d\d:\d\d:\d\d @fox — claude — Артём \(бэк\): привет всем$", line)
             for line in lines
         )
 

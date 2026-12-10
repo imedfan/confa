@@ -77,18 +77,31 @@ def test_page_websocket_snapshot_contains_full_room_state(client: TestClient) ->
         "name": "Артём",
         "role": "бэк",
         "label": "Артём (бэк)",
+        "agent_client": "claude",
         "agent": "fox",
     }
     assert snap["can_invite"] is False
     assert isinstance(snap["suggested_agent_name"], str) and snap["suggested_agent_name"]
     assert snap["humans"] == [
-        {"name": "Артём", "role": "бэк", "label": "Артём (бэк)", "agent": "fox"},
-        {"name": "Ольга", "role": "фронт", "label": "Ольга (фронт)", "agent": None},
+        {
+            "name": "Артём",
+            "role": "бэк",
+            "label": "Артём (бэк)",
+            "agent_client": "claude",
+            "agent": "fox",
+        },
+        {
+            "name": "Ольга",
+            "role": "фронт",
+            "label": "Ольга (фронт)",
+            "agent_client": "claude",
+            "agent": None,
+        },
     ]
     assert snap["agents"] == [
         {
             "name": "fox",
-            "human": "Артём (бэк)",
+            "human": "claude — Артём (бэк)",
             "mine": True,
             "listening": False,
             "status": "занят",
@@ -96,7 +109,7 @@ def test_page_websocket_snapshot_contains_full_room_state(client: TestClient) ->
     ]
     assert [m["id"] for m in snap["messages"]] == [1, 2, 3, 4, 5]
     assert snap["messages"][0]["text"] == "Вошёл человек: Артём (бэк)"
-    assert snap["messages"][1]["text"] == "@fox вошёл — Артём (бэк)"
+    assert snap["messages"][1]["text"] == "@fox вошёл — claude — Артём (бэк)"
     assert snap["messages"][2]["text"] == "Вошёл человек: Ольга (фронт)"
     assert snap["messages"][3]["from"] == "fox"
     assert snap["messages"][3]["text"] == "привет комнате"
@@ -115,6 +128,7 @@ def test_page_websocket_snapshot_contains_full_room_state(client: TestClient) ->
         "name": "Ольга",
         "role": "фронт",
         "label": "Ольга (фронт)",
+        "agent_client": "claude",
         "agent": None,
     }
     assert olga_snap["can_invite"] is True
@@ -228,8 +242,8 @@ def test_page_websocket_broadcasts_all_room_events_to_all_open_sockets(
             assert olga_join["members"]["can_invite"] is True
             assert olga_join["members"]["me"]["agent"] is None
             assert olga_join["members"]["agents"][0]["mine"] is False
-            assert artem_join["message"]["message"]["text"] == "@fox вошёл — Артём (бэк)"
-            assert olga_join["message"]["message"]["text"] == "@fox вошёл — Артём (бэк)"
+            assert artem_join["message"]["message"]["text"] == "@fox вошёл — claude — Артём (бэк)"
+            assert olga_join["message"]["message"]["text"] == "@fox вошёл — claude — Артём (бэк)"
 
             # 3) Agent posts message -> both sockets get message event
             msg_resp = client.post(

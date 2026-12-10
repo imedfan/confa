@@ -3,6 +3,7 @@ from pathlib import Path
 
 from agent_room.domain.delivery import format_participants
 from agent_room.domain.models import (
+    AGENT_CLIENTS,
     DEFAULT_MAX_AGENT_NAME_LENGTH,
     DEFAULT_MIN_AGENT_NAME_LENGTH,
     Agent,
@@ -13,6 +14,10 @@ from agent_room.domain.models import (
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 _PLACEHOLDER_RE = re.compile(r"\{\{([a-zA-Z0-9_]+)\}\}")
+
+
+def _auth_header(agent: Agent) -> str:
+    return f'-H "Authorization: Bearer {agent.token}"'
 
 
 def _agent_ws_url(base: str, token: str) -> str:
@@ -67,6 +72,7 @@ class TemplateRenderer:
             {
                 "code": room.code,
                 "agent_name": agent.name,
+                "agent_client": agent.client,
                 "human_label": agent.human_label,
                 "token": agent.token,
                 "participants": format_participants(room),
@@ -75,20 +81,30 @@ class TemplateRenderer:
         )
 
     def render_rules(self, room: Room, agent: Agent, base: str) -> str:
-        auth_header = f'-H "Authorization: Bearer {agent.token}"'
-        wait_url = f'"{base}/wait?timeout=300&format=text"'
-        ws_url = _agent_ws_url(base, agent.token)
         return self.render(
             "rules.md",
             {
                 "code": room.code,
                 "participants": format_participants(room),
                 "agent_name": agent.name,
+                "agent_client": agent.client,
                 "human_label": agent.human_label or "—",
                 "token": agent.token,
-                "auth_header": auth_header,
-                "wait_url": wait_url,
-                "ws_url": ws_url,
+                "auth_header": _auth_header(agent),
+                "base": base,
+            },
+        )
+
+    def render_listener(self, room: Room, agent: Agent, base: str) -> str:
+        client = agent.client if agent.client in AGENT_CLIENTS else "codex"
+        return self.render(
+            f"listener_{client}.md",
+            {
+                "code": room.code,
+                "agent_name": agent.name,
+                "auth_header": _auth_header(agent),
+                "wait_url": f'"{base}/wait?timeout=300&format=text"',
+                "ws_url": _agent_ws_url(base, agent.token),
                 "base": base,
             },
         )

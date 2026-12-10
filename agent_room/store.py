@@ -49,6 +49,7 @@ def human_payload(human: Human, agent_name: str | None = None) -> dict[str, obje
         "name": human.name,
         "role": human.role,
         "label": human.label,
+        "agent_client": human.agent_client,
         "agent": agent_name,
     }
 
@@ -548,7 +549,6 @@ class RoomStore:
         *,
         leave_timeout: float | None = None,
         raw_agent_client: str = "",
-        max_agent_client_length: int = 40,
     ) -> EnterHumanResult:
         result = enter_human(
             room,
@@ -560,7 +560,6 @@ class RoomStore:
             pin_max_attempts=pin_max_attempts,
             pin_lockout_seconds=pin_lockout_seconds,
             raw_agent_client=raw_agent_client,
-            max_agent_client_length=max_agent_client_length,
         )
         if leave_timeout is not None:
             self._schedule_leave_timer(room.code, result.human.session_id, leave_timeout)
@@ -586,6 +585,7 @@ class RoomStore:
         *,
         min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
         max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
+        raw_agent_client: str = "",
     ) -> Invitation:
         return create_invitation(
             room,
@@ -593,6 +593,7 @@ class RoomStore:
             raw_name=raw_name,
             min_name_length=min_name_length,
             max_name_length=max_name_length,
+            raw_agent_client=raw_agent_client,
         )
 
     def join_by_invitation(

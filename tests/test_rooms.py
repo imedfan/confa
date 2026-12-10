@@ -81,9 +81,12 @@ def test_public_url_override(make_app) -> None:
         assert token is not None
         assert f'"http://10.0.0.5:8787/r/{code}/rules"' in body
 
-        rules = c.get(f"/r/{code}/rules", headers={"Authorization": f"Bearer {token}"})
+        auth = {"Authorization": f"Bearer {token}"}
+        rules = c.get(f"/r/{code}/rules", headers=auth)
         assert rules.status_code == 200
-        assert f'"http://10.0.0.5:8787/r/{code}/wait?timeout=300&format=text"' in rules.text
+        assert f'"http://10.0.0.5:8787/r/{code}/rules/listener"' in rules.text
+        listener = c.get(f"/r/{code}/rules/listener", headers=auth)
+        assert f"ws://10.0.0.5:8787/r/{code}/agent/ws?token={token}" in listener.text
 
 
 def test_room_url_serves_html_and_legacy_endpoints_are_gone(client: TestClient) -> None:

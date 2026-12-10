@@ -22,6 +22,7 @@ from agent_room.domain.operations import (
     AgentNotFoundError,
     EmptyHumanIdentityError,
     HumanAlreadyHasAgentError,
+    InvalidAgentClientError,
     InvalidNameError,
     InvalidPinError,
     NameTakenError,
@@ -40,6 +41,7 @@ router = APIRouter()
 
 ROOM_NOT_FOUND_JSON = {"error": "Комнаты нет."}
 SESSION_REQUIRED_JSON = {"error": "Нужен вход по PIN."}
+AGENT_CLIENT_REQUIRED_JSON = {"error": "Выберите агента: claude, cursor или codex."}
 
 
 def _render_room_page(room: Room | None, request: Request) -> Response:
@@ -122,7 +124,6 @@ async def enter_room(room_code: str, request: Request) -> Response:
             pin_lockout_seconds=settings.pin_lockout_seconds,
             leave_timeout=settings.human_leave_timeout,
             raw_agent_client=form.get("agent") or "",
-            max_agent_client_length=settings.max_agent_client_length,
         )
     except PinLockedError as exc:
         retry_after = max(1, math.ceil(exc.retry_after))
@@ -135,6 +136,8 @@ async def enter_room(room_code: str, request: Request) -> Response:
         return json_response({"error": "Неверный PIN."}, status_code=403)
     except EmptyHumanIdentityError:
         return json_response({"error": "Укажите имя или роль."}, status_code=400)
+    except InvalidAgentClientError:
+        return json_response(AGENT_CLIENT_REQUIRED_JSON, status_code=400)
 
     resp = json_response(
         {
@@ -177,7 +180,10 @@ async def invite_agent(room_code: str, request: Request) -> Response:
             raw_name=form.get("name") or "",
             min_name_length=settings.min_agent_name_length,
             max_name_length=settings.max_agent_name_length,
+            raw_agent_client=form.get("agent") or "",
         )
+    except InvalidAgentClientError:
+        return json_response(AGENT_CLIENT_REQUIRED_JSON, status_code=400)
     except HumanAlreadyHasAgentError as exc:
         return json_response(
             {"error": f"У вас уже есть агент @{exc.agent_name} в комнате."},

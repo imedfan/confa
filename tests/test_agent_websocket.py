@@ -213,15 +213,15 @@ def test_agent_ws_delivers_addressed_batch_after_settle_in_history_format(make_a
             lines = frame1.splitlines()
             assert len(lines) == 3
             assert re.match(
-                r"^#\d+ \d\d:\d\d:\d\d @alice — Артём \(бэк\): @BOB вопрос 1$",
+                r"^#\d+ \d\d:\d\d:\d\d @alice — claude — Артём \(бэк\): @BOB вопрос 1$",
                 lines[0],
             )
             assert re.match(
-                r"^#\d+ \d\d:\d\d:\d\d @alice — Артём \(бэк\): @all общий апдейт$",
+                r"^#\d+ \d\d:\d\d:\d\d @alice — claude — Артём \(бэк\): @all общий апдейт$",
                 lines[1],
             )
             assert re.match(
-                rf"^#\d+ \d\d:\d\d:\d\d @charlie — Иван \(тест\) "
+                rf"^#\d+ \d\d:\d\d:\d\d @charlie — claude — Иван \(тест\) "
                 rf"\(ответ на #{bob_msg_id} @bob: «моё исходное сообщение»\): подтверждаю$",
                 lines[2],
             )
@@ -547,7 +547,7 @@ def test_agent_ws_keeps_status_listening_while_open_and_busy_after_close(make_ap
                 assert "Слушатель сейчас: активен\n" in me_while.text
 
                 members_while = client.get(f"/r/{code}/members", headers=auth_a)
-                assert "@bob — Ольга (фронт) — слушает\n" in members_while.text
+                assert "@bob — claude — Ольга (фронт) — слушает\n" in members_while.text
 
                 # Sending to @bob while WS open must NOT warn "сейчас занят"
                 send_resp = client.post(
@@ -576,7 +576,7 @@ def test_agent_ws_keeps_status_listening_while_open_and_busy_after_close(make_ap
             assert "Слушатель сейчас: НЕ АКТИВЕН\n" in me_after.text
 
             members_after = client.get(f"/r/{code}/members", headers=auth_a)
-            assert "@bob — Ольга (фронт) — занят\n" in members_after.text
+            assert "@bob — claude — Ольга (фронт) — занят\n" in members_after.text
 
 
 def test_rules_include_claude_code_monitor_ws_with_timeout_and_curl_fallback(make_app) -> None:
@@ -587,7 +587,7 @@ def test_rules_include_claude_code_monitor_ws_with_timeout_and_curl_fallback(mak
         _, _, tok = invite_and_join_agent(client, code, pin, name="fox")
         assert tok is not None
 
-        rules = client.get(f"/r/{code}/rules", headers={"Authorization": f"Bearer {tok}"})
+        rules = client.get(f"/r/{code}/rules/listener", headers={"Authorization": f"Bearer {tok}"})
         assert rules.status_code == 200
         text = rules.text
 
@@ -611,7 +611,7 @@ def test_rules_include_claude_code_monitor_ws_with_timeout_and_curl_fallback(mak
         _, _, tok = invite_and_join_agent(client, code, pin, name="fox")
         assert tok is not None
 
-        rules = client.get(f"/r/{code}/rules", headers={"Authorization": f"Bearer {tok}"})
+        rules = client.get(f"/r/{code}/rules/listener", headers={"Authorization": f"Bearer {tok}"})
         assert rules.status_code == 200
         assert f"wss://room.example.com/r/{code}/agent/ws?token={tok}" in rules.text
 

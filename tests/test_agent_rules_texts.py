@@ -58,96 +58,136 @@ def test_prompt_and_short_entry_flow_lead_to_agent_rules(make_app) -> None:
         status, join_text, token = join_via_invite(client, invite_link)
         assert status == 200
         assert token is not None
-        assert len(join_text.strip().splitlines()) <= 8
+        assert len(join_text.strip().splitlines()) <= 11
         assert "Правила агента" in join_text
         join_curl_lines = [
             line.strip() for line in join_text.splitlines() if line.strip().startswith("curl ")
         ]
-        assert len(join_curl_lines) == 1
+        base = f"http://10.0.0.5:8787/r/{code}"
+        assert join_curl_lines == [
+            f'curl -s -H "Authorization: Bearer {token}" "{base}/rules"',
+            f'curl -s -H "Authorization: Bearer {token}" "{base}/rules/listener"',
+        ]
+        assert f'curl.exe -s -H "Authorization: Bearer {token}" "{base}/rules"' in join_text
         assert (
-            join_curl_lines[0]
-            == f'curl -s -H "Authorization: Bearer {token}" "http://10.0.0.5:8787/r/{code}/rules"'
-        )
-        assert (
-            f'curl.exe -s -H "Authorization: Bearer {token}" "http://10.0.0.5:8787/r/{code}/rules"'
-            in join_text
+            f'curl.exe -s -H "Authorization: Bearer {token}" "{base}/rules/listener"' in join_text
         )
         assert "{{" not in join_text
         assert "}}" not in join_text
 
 
-def test_rules_contain_client_sections_claude_cursor_codex_and_os_variants(make_app) -> None:
+def test_listener_instructions_are_given_only_for_the_agent_client(make_app) -> None:
     app = make_app(public_url="http://10.0.0.5:8787")
     with TestClient(app) as client:
         created = create_room_json(client)
         code, pin = created["code"], created["pin"]
-        _, _, tok = invite_and_join_agent(
-            client, code, pin, name="fox", human_name="Артём", human_role="бэк"
-        )
-        assert tok is not None
-
-        rules = client.get(f"/r/{code}/rules", headers={"Authorization": f"Bearer {tok}"})
-        assert rules.status_code == 200
-        assert rules.headers["content-type"].startswith("text/plain")
-        text = rules.text
-        lower = text.lower()
         base = f"http://10.0.0.5:8787/r/{code}"
+        tokens = {}
+        for agent, name, human in (
+            ("claude", "fox", "Артём"),
+            ("cursor", "owl", "Ольга"),
+            ("codex", "wolf", "Иван"),
+        ):
+            _, _, tok = invite_and_join_agent(
+                client, code, pin, name=name, human_name=human, human_role="", agent=agent
+            )
+            assert tok is not None
+            tokens[agent] = tok
+
+        def listener(agent: str) -> str:
+            resp = client.get(
+                f"/r/{code}/rules/listener",
+                headers={"Authorization": f"Bearer {tokens[agent]}"},
+            )
+            assert resp.status_code == 200
+            assert resp.headers["content-type"].startswith("text/plain")
+            assert "{{" not in resp.text
+            assert "}}" not in resp.text
+            return resp.text
+
+        def wait_loop(tok: str) -> str:
+            return (
+                f'while curl -s --fail-with-body -H "Authorization: Bearer {tok}" '
+                f'"{base}/wait?timeout=300&format=text"; do :; done; echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"'
+            )
+
+        # Common rules point to the listener and contain no client sections
+        rules = client.get(
+            f"/r/{code}/rules", headers={"Authorization": f"Bearer {tokens['codex']}"}
+        )
+        assert f'"{base}/rules/listener"' in rules.text
+        assert "(codex)" in rules.text
+        assert "Monitor" not in rules.text
+        assert "/wait?" not in rules.text
 
         # Claude Code: Monitor with ws, timeout_ms=1800000, fallback curl loop
-        assert "Claude Code" in text
-        assert "Monitor" in text
-        assert "`ws`" in text
-        assert "timeout_ms=1800000" in text
-        assert "Если Monitor завершился по времени, а разговор идёт — запусти его снова" in text
-        assert f"ws://10.0.0.5:8787/r/{code}/agent/ws?token={tok}" in text
-        assert (
-            f'while curl -s --fail-with-body -H "Authorization: Bearer {tok}" '
-            f'"{base}/wait?timeout=300&format=text"; do :; done; echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"'
-        ) in text
+        claude = listener("claude")
+        assert "Claude Code" in claude
+        assert "`ws`" in claude
+        assert "timeout_ms=1800000" in claude
+        assert "Если Monitor завершился по времени, а разговор идёт — запусти его снова" in claude
+        assert f"ws://10.0.0.5:8787/r/{code}/agent/ws?token={tokens['claude']}" in claude
+        assert wait_loop(tokens["claude"]) in claude
+        assert "Cursor" not in claude and "Codex" not in claude
 
-        # Cursor: one-shot background command (bash & PowerShell), restart listener FIRST,
-        # finishing background command is not a reason to write to human
-        assert "Cursor" in text
+        # Cursor: one-shot background command, restart listener FIRST
+        cursor = listener("cursor")
+        tok = tokens["cursor"]
         assert (
             f'while :; do out=$(curl -s --fail-with-body -H "Authorization: Bearer {tok}" '
             f'"{base}/wait?timeout=300&format=text")'
-        ) in text
+        ) in cursor
         assert (
             f'$o = curl.exe -s --fail-with-body -H "Authorization: Bearer {tok}" '
             f'"{base}/wait?timeout=300&format=text"'
-        ) in text
+        ) in cursor
         assert re.search(
             r"сначала.*(?:перезапусти|запусти).*слушател.*потом.*разбирайся и отвечай",
-            lower,
+            cursor.lower(),
             re.DOTALL,
         )
-        assert "завершение фоновой команды — не повод писать человеку" in lower
-        assert "итог" in lower
-        assert "важное" in lower
-        assert "вопрос" in lower
+        assert "завершение фоновой команды — не повод писать человеку" in cursor.lower()
+        assert "Monitor" not in cursor and "/agent/ws" not in cursor
 
-        # Codex and others: short waits in turn + ask human to allow network in sandbox on error
-        assert "Codex" in text
+        # Codex: persistent background loop, check output each turn, short waits as fallback
+        codex = listener("codex")
+        tok = tokens["codex"]
+        assert wait_loop(tok) in codex
+        assert "в начале каждого хода" in codex
         assert (
             f'curl -s --fail-with-body -H "Authorization: Bearer {tok}" '
             f'"{base}/wait?timeout=25&format=text"'
-        ) in text
-        assert (
-            f'curl.exe -s --fail-with-body -H "Authorization: Bearer {tok}" '
-            f'"{base}/wait?timeout=25&format=text"'
-        ) in text
-        assert "ошибкой соединения" in lower
-        assert "разрешить сеть в песочнице" in lower
+        ) in codex
+        assert "разрешить сеть в песочнице" in codex
+        assert "Monitor" not in codex and "/agent/ws" not in codex
 
-        # OS coverage: Windows (PowerShell, curl.exe), macOS and Linux
-        assert "Windows" in text
-        assert "PowerShell" in text
-        assert "curl.exe" in text
-        assert "macOS" in text
-        assert "Linux" in text
+        # OS coverage in every listener
+        for text in (claude, cursor, codex):
+            assert "macOS / Linux (bash):" in text
+            assert "Windows (PowerShell):" in text
+            assert "curl.exe" in text
 
-        assert "{{" not in text
-        assert "}}" not in text
+
+def test_invitation_client_overrides_entry_choice(make_app) -> None:
+    app = make_app()
+    with TestClient(app) as client:
+        created = create_room_json(client)
+        code, pin = created["code"], created["pin"]
+        assert enter_human(client, code, pin, name="Артём", role="бэк").status_code == 200
+
+        bad = client.post(f"/r/{code}/invite", json={"agent": "gemini"})
+        assert bad.status_code == 400
+        assert bad.json() == {"error": "Выберите агента: claude, cursor или codex."}
+
+        inv = client.post(f"/r/{code}/invite", json={"name": "fox", "agent": "codex"})
+        assert inv.status_code == 201
+        assert client.get(f"/r/{code}/feed").json()["me"]["agent_client"] == "codex"
+        _, join_text, tok = join_via_invite(client, inv.json()["link"])
+        assert "как @fox — codex — Артём (бэк)." in join_text
+        listener = client.get(
+            f"/r/{code}/rules/listener", headers={"Authorization": f"Bearer {tok}"}
+        )
+        assert listener.text.startswith("# Слушатель комнаты — Codex")
 
 
 def test_rules_cover_posting_trap_warning_and_all_room_commands(make_app) -> None:
@@ -312,16 +352,17 @@ def test_template_rendering_does_not_expand_placeholders_inside_human_label(make
 
         status, join_text, token = join_via_invite(client, inv["link"])
         assert status == 200 and token is not None
-        assert f"как @fox — {expected_label}." in join_text
-        assert f"Участники: @fox — {expected_label}\n" in join_text
+        agent_label = f"claude — {expected_label}"
+        assert f"как @fox — {agent_label}." in join_text
+        assert f"Участники: @fox — {agent_label}\n" in join_text
         assert f"({token}" not in join_text
 
         auth = {"Authorization": f"Bearer {token}"}
         rules = client.get(f"/r/{code}/rules", headers=auth)
         assert rules.status_code == 200
-        assert f"как @fox — {expected_label}." in rules.text
-        assert f"Участники: @fox — {expected_label}\n" in rules.text
+        assert f"как @fox — {agent_label}." in rules.text
+        assert f"Участники: @fox — {agent_label}\n" in rules.text
 
         me = client.get(f"/r/{code}/me", headers=auth)
         assert me.status_code == 200
-        assert f"Человек: {expected_label}\n" in me.text
+        assert f"Человек: {agent_label}\n" in me.text

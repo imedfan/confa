@@ -173,9 +173,9 @@ def test_journal_records_all_room_events_with_timestamps(make_app, tmp_path: Pat
 
     joins = [ev for ev in events if ev["type"] == "join"]
     assert [(ev["name"], ev["human"]) for ev in joins] == [
-        ("fox", "Артём (бэк)"),
-        ("owl", "Ольга (фронт)"),
-        ("wolf", "Ольга (фронт)"),
+        ("fox", "claude — Артём (бэк)"),
+        ("owl", "claude — Ольга (фронт)"),
+        ("wolf", "claude — Ольга (фронт)"),
     ]
 
     agent_statuses = [(ev["name"], ev["status"]) for ev in events if ev["type"] == "agent_status"]

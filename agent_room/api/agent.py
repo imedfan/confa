@@ -417,6 +417,21 @@ async def agent_rules(room_code: str, request: Request) -> Response:
     return text_response(templates.render_rules(room, agent, base))
 
 
+@router.get("/r/{room_code}/rules/listener")
+async def agent_listener_rules(room_code: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    agent, auth_error = _resolve_agent(request, room)
+    if auth_error is not None or agent is None:
+        return auth_error or text_response(AUTH_REQUIRED_GET, status_code=401)
+    settings = get_settings(request)
+    templates = get_templates(request)
+    base = f"{public_url(request, settings)}/r/{room.code}"
+    return text_response(templates.render_listener(room, agent, base))
+
+
 @router.get("/r/{room_code}/history")
 async def room_history(room_code: str, request: Request) -> Response:
     store = get_store(request)

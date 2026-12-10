@@ -52,10 +52,11 @@ def enter_human(
     pin: str,
     name: str = "Артём",
     role: str = "бэк",
+    agent: str = "claude",
 ):
     return client.post(
         f"/r/{code}/enter",
-        json={"pin": pin, "name": name, "role": role},
+        json={"pin": pin, "name": name, "role": role, "agent": agent},
     )
 
 
@@ -90,9 +91,10 @@ def invite_and_join_agent(
     name: str = "",
     human_name: str = "Артём",
     human_role: str = "бэк",
+    agent: str = "claude",
 ) -> tuple[int, str, str | None]:
     with TestClient(client.app) as helper:
-        enter_resp = enter_human(helper, code, pin, name=human_name, role=human_role)
+        enter_resp = enter_human(helper, code, pin, name=human_name, role=human_role, agent=agent)
         assert enter_resp.status_code == 200
         inv = issue_invite(helper, code, name=name)
         return join_via_invite(helper, inv["link"])

@@ -37,6 +37,13 @@
         <form id="invite-form" hidden>
           <label for="agent-name">Имя агента</label>
           <input id="agent-name" name="name" autocomplete="off">
+          <label for="invite-agent-client">Агент</label>
+          <select id="invite-agent-client" name="agent" required>
+            <option value="" selected disabled>— выберите —</option>
+            <option value="claude">claude</option>
+            <option value="cursor">cursor</option>
+            <option value="codex">codex</option>
+          </select>
           <div id="invite-error" class="error" hidden></div>
           <div class="invite-actions">
             <button id="issue-invite" type="submit">Выдать приглашение</button>

@@ -42,7 +42,10 @@ def test_package_does_not_use_threading_or_select() -> None:
 
 
 def test_templates_keep_bash_and_powershell_braces_unescaped() -> None:
-    rules_text = (TEMPLATES_DIR / "rules.md").read_text(encoding="utf-8")
+    rules_text = "\n".join(
+        (TEMPLATES_DIR / f"listener_{client}.md").read_text(encoding="utf-8")
+        for client in ("claude", "cursor", "codex")
+    )
     assert '{ [ -n "$out" ] && printf \'%s\\n\' "$out"; echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break; }' in (
         rules_text
     )

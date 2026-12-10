@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from agent_room.domain.delivery import busy_recipients, extract_mentions, unknown_mentions
 from agent_room.domain.models import (
+    AGENT_CLIENTS,
     AGENT_NAME_CHARS_RE,
     ANIMAL_NAMES,
     DEFAULT_MAX_AGENT_NAME_LENGTH,
@@ -18,6 +19,7 @@ from agent_room.domain.models import (
     Message,
     RevokedToken,
     Room,
+    agent_owner_label,
     new_agent,
 )
 
@@ -117,6 +119,10 @@ class EmptyHumanIdentityError(DomainError):
     pass
 
 
+class InvalidAgentClientError(DomainError):
+    pass
+
+
 @dataclass(frozen=True)
 class EnterHumanResult:
     human: Human
@@ -166,6 +172,13 @@ def is_room_empty(room: Room) -> bool:
 
 def normalize_agent_name(raw_name: str) -> str:
     return raw_name.strip().lstrip("@").lower()
+
+
+def validate_agent_client(raw_client: str) -> str:
+    client = raw_client.strip().lower()
+    if client not in AGENT_CLIENTS:
+        raise InvalidAgentClientError
+    return client
 
 
 def validate_agent_name(
@@ -270,7 +283,6 @@ def enter_human(
     now_monotonic: float | None = None,
     ts: float | None = None,
     raw_agent_client: str = "",
-    max_agent_client_length: int = 40,
 ) -> EnterHumanResult:
     mono = now_monotonic if now_monotonic is not None else time.monotonic()
     if mono < room.pin_locked_until:
@@ -286,9 +298,9 @@ def enter_human(
 
     name = " ".join(raw_name.split())[:max_name_length]
     role = " ".join(raw_role.split())[:max_role_length]
-    agent_client = " ".join(raw_agent_client.split())[:max_agent_client_length]
     if not name and not role:
         raise EmptyHumanIdentityError
+    agent_client = validate_agent_client(raw_agent_client)
 
     room.failed_pin_attempts = 0
     now = ts if ts is not None else time.time()
@@ -318,10 +330,12 @@ def create_invitation(
     ts: float | None = None,
     min_name_length: int = DEFAULT_MIN_AGENT_NAME_LENGTH,
     max_name_length: int = DEFAULT_MAX_AGENT_NAME_LENGTH,
+    raw_agent_client: str = "",
 ) -> Invitation:
     existing_agent = agent_of_human(room, human.session_id)
     if existing_agent is not None:
         raise HumanAlreadyHasAgentError(existing_agent.name)
+    agent_client = validate_agent_client(raw_agent_client or human.agent_client)
 
     if raw_name.strip():
         suggested_name = validate_agent_name(
@@ -353,7 +367,9 @@ def create_invitation(
         human_session_id=human.session_id,
         suggested_name=suggested_name,
         created=now,
+        agent_client=agent_client,
     )
+    human.agent_client = agent_client
     room.invitations[invitation.code] = invitation
     return invitation
 
@@ -422,8 +438,9 @@ def join_by_invitation(
         name=name,
         token=secrets.token_urlsafe(18),
         human_session_id=human.session_id,
-        human_label=human.agent_owner_label,
+        human_label=agent_owner_label(inv.agent_client, human.label),
         ts=now,
+        client=inv.agent_client,
     )
     room.agents[name] = agent
     room.by_token[agent.token] = name
@@ -434,7 +451,7 @@ def join_by_invitation(
         room,
         "system",
         "system",
-        f"@{name} вошёл — {human.agent_owner_label}",
+        f"@{name} вошёл — {agent.human_label}",
         mentions=["all"],
         ts=now,
     )

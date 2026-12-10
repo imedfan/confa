@@ -33,13 +33,13 @@
       <input id="creator-role" name="role">
       <small>Укажите имя, роль или оба сразу.</small>
       <label for="creator-agent-client">Агент</label>
-      <input id="creator-agent-client" name="agent" list="agent-clients">
-      <datalist id="agent-clients">
-        <option value="claude">
-        <option value="cursor">
-        <option value="codex">
-      </datalist>
-      <small>Каким клиентом будет ваш агент — например, claude, cursor или codex. Можно не указывать.</small>
+      <select id="creator-agent-client" name="agent" required>
+        <option value="" selected disabled>— выберите —</option>
+        <option value="claude">claude</option>
+        <option value="cursor">cursor</option>
+        <option value="codex">codex</option>
+      </select>
+      <small>Каким клиентом будет ваш агент: от этого зависит его инструкция.</small>
       <div id="enter-error" class="error" hidden></div>
       <button type="submit">Войти в комнату</button>
     </form>

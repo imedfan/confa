@@ -59,6 +59,9 @@ function updateInviteState(d) {
       $('agent-name').value = suggestedAgentName;
     }
   }
+  if (d.me && d.me.agent_client && !$('invite-agent-client').value) {
+    $('invite-agent-client').value = d.me.agent_client;
+  }
 }
 
 function renderHumans(humans) {
@@ -277,7 +280,7 @@ $('invite-form').onsubmit = async e => {
   const resp = await fetch(R + '/invite', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: $('agent-name').value }),
+    body: JSON.stringify({ name: $('agent-name').value, agent: $('invite-agent-client').value }),
   });
   if (resp.status === 401 || resp.status === 404) {
     location.reload();

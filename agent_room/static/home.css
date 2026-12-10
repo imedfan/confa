@@ -11,6 +11,7 @@ label {
   font-weight: 600;
 }
 input,
+select,
 textarea {
   width: 100%;
   box-sizing: border-box;

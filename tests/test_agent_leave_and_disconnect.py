@@ -8,6 +8,7 @@ from tests.conftest import (
     TOKEN_RE,
     create_room_json,
     enter_human,
+    invite_and_join_agent,
     invite_path_from_url,
     issue_invite,
     join_via_invite,
@@ -24,7 +25,7 @@ async def _enter_and_join(
 ) -> tuple[str, str]:
     enter_resp = await client.post(
         f"/r/{code}/enter",
-        json={"pin": pin, "name": human_name, "role": human_role},
+        json={"agent": "claude", "pin": pin, "name": human_name, "role": human_role},
     )
     assert enter_resp.status_code == 200
     payload = {"name": agent_name} if agent_name else {}
@@ -351,7 +352,7 @@ def test_departed_agent_disappears_from_members_feed_and_addressing_warnings(mak
         members = h2.get(f"/r/{code}/members", headers=auth_owl)
         assert members.status_code == 200
         assert "@fox" not in members.text
-        assert members.text == "@owl — Ольга (фронт) — занят\n"
+        assert members.text == "@owl — claude — Ольга (фронт) — занят\n"
 
         # Gone from /feed
         feed = h1.get(f"/r/{code}/feed").json()
@@ -434,7 +435,7 @@ def test_departed_agent_name_stays_taken_and_human_can_invite_again(make_app) ->
         join2_status, join2_text, tok2 = join_via_invite(h1, inv2["link"])
         assert join2_status == 200
         assert tok2 is not None
-        assert f"@{second_name} — Артём (бэк)" in join2_text
+        assert f"@{second_name} — claude — Артём (бэк)" in join2_text
         assert h1.get(f"/r/{code}/feed").json()["can_invite"] is False
 
         # Human 2 disconnects Human 1's second agent -> Human 1 can invite again, both names taken
@@ -462,17 +463,27 @@ def test_rules_listener_commands_print_stop_reason_and_include_leave_without_kil
     rules = client.get(f"/r/{code}/rules", headers={"Authorization": f"Bearer {tok}"})
     assert rules.status_code == 200
     assert rules.headers["content-type"].startswith("text/plain")
-    text = rules.text
-
-    # No silent -sf that swallows 410/409 reason body
-    assert "curl -sf" not in text
-    assert "curl.exe -sf" not in text
-
-    # Listener loops use --fail-with-body and print the response body before exiting
-    assert text.count("--fail-with-body") >= 3
-    assert '[ -n "$out" ] && printf' in text
-    assert "if ($o) { $o }" in text
 
     # Leave command with token is present and stops listener without kill
-    assert f'POST -H "Authorization: Bearer {tok}" "{created["link"]}/leave"' in text
-    assert "pkill" not in text
+    assert f'POST -H "Authorization: Bearer {tok}" "{created["link"]}/leave"' in rules.text
+    assert "pkill" not in rules.text
+
+    for agent, name in (("claude", "owl"), ("cursor", "wolf"), ("codex", "lynx")):
+        _, _, agent_tok = invite_and_join_agent(
+            client, code, pin, name=name, human_name="Ольга", agent=agent
+        )
+        listener = client.get(
+            f"/r/{code}/rules/listener", headers={"Authorization": f"Bearer {agent_tok}"}
+        )
+        assert listener.status_code == 200
+        text = listener.text
+
+        # No silent -sf that swallows 410/409 reason body; loops print it before exiting
+        assert "curl -sf" not in text
+        assert "curl.exe -sf" not in text
+        assert text.count("--fail-with-body") >= 2
+        assert "СЛУШАТЕЛЬ ОСТАНОВЛЕН" in text
+        assert "pkill" not in text
+        if agent == "cursor":
+            assert '[ -n "$out" ] && printf' in text
+            assert "if ($o) { $o }" in text
