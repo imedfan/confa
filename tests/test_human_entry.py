@@ -251,7 +251,7 @@ def test_human_entry_in_history_without_all_does_not_wake_agent(make_app) -> Non
             olga_msgs = [m for m in history if "Ольга (фронт)" in m["text"]]
             assert len(olga_msgs) == 1
             assert olga_msgs[0]["kind"] == "system"
-            assert olga_msgs[0]["text"] == "Ольга (фронт) вошёл"
+            assert olga_msgs[0]["text"] == "Вошёл человек: Ольга (фронт)"
             assert olga_msgs[0]["mentions"] == []
 
             tricky_msgs = [m for m in history if "@alice @all (тест)" in m["text"]]

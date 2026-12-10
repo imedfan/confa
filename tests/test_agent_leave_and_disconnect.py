@@ -192,7 +192,7 @@ def test_human_disconnects_foreign_and_own_agent_keeps_humans_and_ends_wait_with
             owl_wait_resp = await owl_wait
             assert time.monotonic() - started < 1.5
 
-            _assert_one_line_410(fox_wait_resp, "тебя отключил ольга (фронт)")
+            _assert_one_line_410(fox_wait_resp, "тебя отключил человек: ольга (фронт)")
             reason_line = fox_wait_resp.text
 
             assert owl_wait_resp.status_code == 200
@@ -237,7 +237,7 @@ def test_human_disconnects_foreign_and_own_agent_keeps_humans_and_ends_wait_with
             assert disc_own.status_code == 200
 
             owl_after = await c2.get(f"/r/{code}/me", headers=auth_owl)
-            _assert_one_line_410(owl_after, "тебя отключил ольга (фронт)")
+            _assert_one_line_410(owl_after, "тебя отключил человек: ольга (фронт)")
 
             feed_olga_after = (await c2.get(f"/r/{code}/feed")).json()
             assert {h["label"] for h in feed_olga_after["humans"]} == {
@@ -318,7 +318,7 @@ def test_departed_agent_discards_unread_messages_during_settle_and_while_busy(ma
             assert (await c2.post(f"/r/{code}/agents/wolf/disconnect")).status_code == 200
             wolf_resp = await wolf_wait
             assert time.monotonic() - started < 0.4
-            _assert_one_line_410(wolf_resp, "тебя отключил ольга (фронт)")
+            _assert_one_line_410(wolf_resp, "тебя отключил человек: ольга (фронт)")
 
     asyncio.run(scenario())
 

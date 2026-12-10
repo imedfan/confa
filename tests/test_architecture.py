@@ -42,21 +42,20 @@ def test_package_does_not_use_threading_or_select() -> None:
 
 
 def test_templates_keep_bash_and_powershell_braces_unescaped() -> None:
-    cheat_sheet = (TEMPLATES_DIR / "cheat_sheet.md").read_text(encoding="utf-8")
+    rules_text = (TEMPLATES_DIR / "rules.md").read_text(encoding="utf-8")
     assert '{ [ -n "$out" ] && printf \'%s\\n\' "$out"; echo "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break; }' in (
-        cheat_sheet
+        rules_text
     )
-    assert "{ printf '%s\\n' \"$out\"; break; }" in cheat_sheet
+    assert "{ printf '%s\\n' \"$out\"; break; }" in rules_text
     assert "while ($true) { $o = curl.exe -s --fail-with-body {{auth_header}} {{wait_url}}; " in (
-        cheat_sheet
+        rules_text
     )
     assert (
-        'if ($LASTEXITCODE -ne 0) { if ($o) { $o }; "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break }; '
-        in cheat_sheet
+        'if ($LASTEXITCODE -ne 0) { if ($o) { $o }; "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break }; ' in rules_text
     )
-    assert "if ($o) { $o; break } }" in cheat_sheet
-    assert "{{ " not in cheat_sheet
-    assert " }}" not in cheat_sheet
+    assert "if ($o) { $o; break } }" in rules_text
+    assert "{{ " not in rules_text
+    assert " }}" not in rules_text
 
 
 def test_cli_flags_match_legacy_defaults_and_overrides() -> None:

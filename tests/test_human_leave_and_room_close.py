@@ -106,7 +106,7 @@ def test_human_exit_button_removes_human_and_agent_with_all_and_410(make_app) ->
             msgs = fox_wait_resp.json()["messages"]
             assert len(msgs) == 1
             assert msgs[0]["kind"] == "system"
-            assert msgs[0]["text"] == "@owl вышел: Ольга (фронт) покинул комнату"
+            assert msgs[0]["text"] == "@owl вышел вместе с человеком: Ольга (фронт)"
             assert msgs[0]["mentions"] == ["all"]
 
             # Next commands with @owl token return 410 with the same reason while room is open
@@ -186,12 +186,12 @@ def test_human_exit_without_agent_announces_without_all_and_does_not_wake_agent(
             assert elapsed >= 0.2
 
             history = (await c1.get(f"/r/{code}/history", headers=auth_fox)).json()["messages"]
-            olga_exit = [m for m in history if m["text"] == "Ольга вышел"]
+            olga_exit = [m for m in history if m["text"] == "Вышел человек: Ольга"]
             assert len(olga_exit) == 1
             assert olga_exit[0]["kind"] == "system"
             assert olga_exit[0]["mentions"] == []
 
-            tricky_exit = [m for m in history if m["text"] == "@fox @all (тест) вышел"]
+            tricky_exit = [m for m in history if m["text"] == "Вышел человек: @fox @all (тест)"]
             assert len(tricky_exit) == 1
             assert tricky_exit[0]["mentions"] == []
 
@@ -242,7 +242,7 @@ def test_human_session_invalidated_after_exit_and_closes_own_sockets(make_app) -
             evs = {ev["type"]: ev for ev in (ws_artem.receive_json(), ws_artem.receive_json())}
             assert set(evs) == {"members", "message"}
             assert [h["label"] for h in evs["members"]["humans"]] == ["Артём (бэк)"]
-            assert evs["message"]["message"]["text"] == "Ольга (фронт) вышел"
+            assert evs["message"]["message"]["text"] == "Вышел человек: Ольга (фронт)"
 
         # Old session cookie is no longer valid anywhere; page requires PIN again
         page = client.get(f"/r/{code}", headers=olga_hdr)
@@ -346,7 +346,7 @@ def test_socket_closed_beyond_timeout_triggers_leave_while_reconnect_cancels_it(
                 "messages"
             ]
             assert len(fox_msgs) == 1
-            assert fox_msgs[0]["text"] == "@owl вышел: Ольга (фронт) покинул комнату"
+            assert fox_msgs[0]["text"] == "@owl вышел вместе с человеком: Ольга (фронт)"
             assert fox_msgs[0]["mentions"] == ["all"]
 
             artem_feed = client.get(f"/r/{code}/feed", headers=artem_hdr).json()
@@ -565,7 +565,9 @@ def test_human_who_never_opens_page_ws_leaves_after_timeout_and_closes_room(make
             evs = {ev["type"]: ev for ev in (ws_artem.receive_json(), ws_artem.receive_json())}
             assert set(evs) == {"members", "message"}
             assert [h["label"] for h in evs["members"]["humans"]] == ["Артём (бэк)"]
-            assert evs["message"]["message"]["text"] == "@owl вышел: Ольга (фронт) покинул комнату"
+            assert (
+                evs["message"]["message"]["text"] == "@owl вышел вместе с человеком: Ольга (фронт)"
+            )
 
 
 def test_state_changes_recheck_room_and_auth_after_async_body_read(make_app) -> None:
@@ -707,3 +709,17 @@ def test_state_changes_recheck_room_and_auth_after_async_body_read(make_app) -> 
             assert accept_body.decode("utf-8") == "Комнаты нет.\n"
 
     asyncio.run(scenario())
+
+
+def test_room_nobody_entered_closes_after_empty_room_timeout(make_app) -> None:
+    app = make_app(empty_room_timeout=0.14)
+    with TestClient(app) as client:
+        idle = create_room_json(client)
+        entered = create_room_json(client)
+        assert enter_human(client, entered["code"], entered["pin"], name="Артём").status_code == 200
+        client.cookies.clear()
+
+        time.sleep(0.22)
+
+        assert client.get(f"/r/{idle['code']}").status_code == 404
+        assert client.get(f"/r/{entered['code']}").status_code == 200

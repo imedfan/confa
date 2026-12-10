@@ -13,7 +13,7 @@ from tests.conftest import (
 )
 
 
-def test_me_returns_short_5_to_7_lines_without_rules_or_cheat_sheet(make_app) -> None:
+def test_me_returns_short_5_to_7_lines_without_rules(make_app) -> None:
     app = make_app()
 
     async def scenario() -> None:
@@ -431,7 +431,7 @@ def test_post_msg_warns_about_busy_recipients_and_unknown_mentions(make_app) -> 
     asyncio.run(scenario())
 
 
-def test_agent_api_errors_are_single_line_with_hint_and_no_cheat_sheet(make_app) -> None:
+def test_agent_api_errors_are_single_line_with_hint_and_no_rules(make_app) -> None:
     app = make_app(max_text_length=15, max_wait_timeout=0.2)
 
     def assert_one_line_error(resp: httpx.Response, expected_status: int) -> None:

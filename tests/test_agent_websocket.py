@@ -124,7 +124,7 @@ def test_agent_ws_auth_rejects_missing_invalid_unknown_room_and_revoked_tokens(
             h1,
             f"/r/{c1}/agent/ws?token={tok_lynx}",
             expected_code=4411,
-            reason_part="тебя отключил ольга (фронт)",
+            reason_part="тебя отключил человек: ольга (фронт)",
         )
 
         # Revoked after human leaves -> 4412
@@ -458,7 +458,7 @@ def test_agent_ws_closes_with_distinct_4xxx_codes_on_leave_disconnect_human_exit
                 ws_lynx.receive_text()
             assert time.monotonic() - started < 0.3
         assert exc_disc.value.code == 4411
-        assert "тебя отключил ольга (фронт)" in (exc_disc.value.reason or "").lower()
+        assert "тебя отключил человек: ольга (фронт)" in (exc_disc.value.reason or "").lower()
 
         # 3) Human exits (room remains open with Artem) -> 4412
         _flush_wait(h2, code, tok_owl)

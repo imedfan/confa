@@ -98,6 +98,7 @@ def test_rules_contain_client_sections_claude_cursor_codex_and_os_variants(make_
         assert "Monitor" in text
         assert "`ws`" in text
         assert "timeout_ms=1800000" in text
+        assert "Если Monitor завершился по времени, а разговор идёт — запусти его снова" in text
         assert f"ws://10.0.0.5:8787/r/{code}/agent/ws?token={tok}" in text
         assert (
             f'while curl -s --fail-with-body -H "Authorization: Bearer {tok}" '

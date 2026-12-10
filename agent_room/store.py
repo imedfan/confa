@@ -3,6 +3,7 @@ import json
 import logging
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -163,6 +164,7 @@ class RoomEvents:
 
 
 logger = logging.getLogger(__name__)
+EMPTY_ROOM_TIMER_ID = ""
 
 
 class RoomStore:
@@ -196,7 +198,7 @@ class RoomStore:
         self.log(room, {"type": "msg", **msg.to_dict()})
         print(f"[{room.code}] #{msg.id} {msg.author}: {msg.text[:100]!r}")
 
-    def create(self) -> Room:
+    def create(self, *, empty_timeout: float | None = None) -> Room:
         room_code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
         room = Room(
             code=room_code,
@@ -213,6 +215,13 @@ class RoomStore:
                 "ts": room.created,
             },
         )
+        if empty_timeout is not None:
+            self._schedule_timer(
+                room_code,
+                EMPTY_ROOM_TIMER_ID,
+                empty_timeout,
+                lambda: self._on_empty_room_timeout(room_code),
+            )
         return room
 
     def get(self, room_code: str) -> Room | None:
@@ -270,21 +279,40 @@ class RoomStore:
         human_session_id: str,
         timeout: float,
     ) -> None:
-        key = (room_code, human_session_id)
-        self._cancel_leave_timer(room_code, human_session_id)
+        self._schedule_timer(
+            room_code,
+            human_session_id,
+            timeout,
+            lambda: self._on_human_leave_timeout(room_code, human_session_id),
+        )
+
+    def _schedule_timer(
+        self,
+        room_code: str,
+        timer_id: str,
+        timeout: float,
+        on_fire: Callable[[], None],
+    ) -> None:
+        key = (room_code, timer_id)
+        self._cancel_leave_timer(room_code, timer_id)
         loop = asyncio.get_running_loop()
         timer: LeaveTimer | None = None
 
         def _fire() -> None:
             if timer is not None and self._leave_timers.get(key) is timer:
-                self._on_human_leave_timeout(room_code, human_session_id)
+                self._leave_timers.pop(key, None)
+                on_fire()
 
         handle = loop.call_later(max(0.0, timeout), _fire)
         timer = LeaveTimer(loop=loop, handle=handle)
         self._leave_timers[key] = timer
 
+    def _on_empty_room_timeout(self, room_code: str) -> None:
+        room = self.rooms.get(room_code)
+        if room is not None and not room.humans:
+            self._close_room(room, time.time())
+
     def _on_human_leave_timeout(self, room_code: str, human_session_id: str) -> None:
-        self._leave_timers.pop((room_code, human_session_id), None)
         if self._has_page_subscribers(room_code, human_session_id):
             return
         room = self.rooms.get(room_code)

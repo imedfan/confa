@@ -84,7 +84,7 @@ async def home() -> Response:
 async def create_room(request: Request) -> Response:
     settings = get_settings(request)
     store = get_store(request)
-    room = store.create()
+    room = store.create(empty_timeout=settings.empty_room_timeout)
     print(f"[{room.code}] создана комната")
     link = f"{public_url(request, settings)}/r/{room.code}"
     return json_response(

@@ -24,5 +24,6 @@ class Settings:
     settle_cap_multiplier: float = 3.0
     disconnect_poll_interval: float = 0.5
     human_leave_timeout: float = 20.0
+    empty_room_timeout: float = 600.0
     ws_ping_interval: float = 5.0
     ws_ping_timeout: float = 5.0

@@ -292,7 +292,7 @@ def enter_human(
         room,
         "system",
         "system",
-        f"{human.label} вошёл",
+        f"Вошёл человек: {human.label}",
         mentions=[],
         ts=now,
     )
@@ -555,7 +555,7 @@ def disconnect_agent(
         room,
         agent,
         kind=REVOKED_AGENT_DISCONNECTED,
-        reason=f"Тебя отключил {human.label}.",
+        reason=f"Тебя отключил человек: {human.label}.",
         announcement=f"@{agent.name} отключён: {human.label}",
         ts=ts,
     )
@@ -575,7 +575,7 @@ def leave_human(
             agent,
             kind=REVOKED_HUMAN_LEFT,
             reason="Твой человек вышел из комнаты.",
-            announcement=f"@{agent.name} вышел: {human.label} покинул комнату",
+            announcement=f"@{agent.name} вышел вместе с человеком: {human.label}",
             ts=now,
         )
         return HumanLeftResult(
@@ -589,7 +589,7 @@ def leave_human(
         room,
         "system",
         "system",
-        f"{human.label} вышел",
+        f"Вышел человек: {human.label}",
         mentions=[],
         ts=now,
     )

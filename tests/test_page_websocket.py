@@ -95,9 +95,9 @@ def test_page_websocket_snapshot_contains_full_room_state(client: TestClient) ->
         }
     ]
     assert [m["id"] for m in snap["messages"]] == [1, 2, 3, 4, 5]
-    assert snap["messages"][0]["text"] == "Артём (бэк) вошёл"
+    assert snap["messages"][0]["text"] == "Вошёл человек: Артём (бэк)"
     assert snap["messages"][1]["text"] == "@fox вошёл — Артём (бэк)"
-    assert snap["messages"][2]["text"] == "Ольга (фронт) вошёл"
+    assert snap["messages"][2]["text"] == "Вошёл человек: Ольга (фронт)"
     assert snap["messages"][3]["from"] == "fox"
     assert snap["messages"][3]["text"] == "привет комнате"
     assert "Комната на паузе" in snap["messages"][4]["text"]
@@ -196,7 +196,7 @@ def test_page_websocket_broadcasts_all_room_events_to_all_open_sockets(
             "Артём (бэк)",
             "Ольга (фронт)",
         ]
-        assert by_type["message"]["message"]["text"] == "Ольга (фронт) вошёл"
+        assert by_type["message"]["message"]["text"] == "Вошёл человек: Ольга (фронт)"
 
         # Now Olga also connects her page socket
         with client.websocket_connect(

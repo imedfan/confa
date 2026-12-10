@@ -75,14 +75,11 @@ class TemplateRenderer:
         )
 
     def render_rules(self, room: Room, agent: Agent, base: str) -> str:
-        return self.render_cheat_sheet(room, agent, base)
-
-    def render_cheat_sheet(self, room: Room, agent: Agent, base: str) -> str:
         auth_header = f'-H "Authorization: Bearer {agent.token}"'
         wait_url = f'"{base}/wait?timeout=300&format=text"'
         ws_url = _agent_ws_url(base, agent.token)
         return self.render(
-            "cheat_sheet.md",
+            "rules.md",
             {
                 "code": room.code,
                 "participants": format_participants(room),

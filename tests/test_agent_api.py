@@ -16,7 +16,7 @@ AUTH_REQUIRED_GET = (
 )
 
 
-def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) -> None:
+def test_join_short_response_and_rules_contract(client: TestClient) -> None:
     created = create_room_json(client)
     room_code = created["code"]
     base = created["link"]
@@ -111,8 +111,10 @@ def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) 
         f"curl.exe -s --fail-with-body {auth_header} {wait_url}; "
         'if ($LASTEXITCODE -ne 0) { "СЛУШАТЕЛЬ ОСТАНОВЛЕН"; break } }\n'
         "\n"
-        "Каждая строка вывода — новое сообщение тебе. Monitor работает постоянно, "
+        "Каждая строка вывода — новое сообщение тебе. "
+        "Monitor работает до `timeout_ms` (не больше 30 минут), "
         "перезапускать его после каждого сообщения не нужно. "
+        "Если Monitor завершился по времени, а разговор идёт — запусти его снова той же командой. "
         "Ты свободен для разговора со своим человеком.\n"
         "\n"
         "B) Cursor (одноразовая фоновая команда)\n"
