@@ -22,7 +22,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings or Settings()
     app = FastAPI(lifespan=_lifespan)
     app.state.settings = resolved
-    app.state.store = RoomStore(resolved.data_dir)
+    app.state.store = RoomStore(resolved.data_dir, log_enabled=resolved.log_enabled)
     app.state.templates = TemplateRenderer()
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(pages_router)

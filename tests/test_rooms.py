@@ -134,7 +134,7 @@ def test_unknown_room_in_browser_and_api_returns_404(client: TestClient) -> None
     assert unknown_path.text == "not found\n"
 
 
-def test_journal_reload_on_restart(make_app, tmp_path: Path) -> None:
+def test_restart_does_not_restore_room_from_journal(make_app, tmp_path: Path) -> None:
     data_dir = str(tmp_path / "persist")
     app1 = make_app(data_dir=data_dir)
     with TestClient(app1) as c1:
@@ -155,6 +155,6 @@ def test_journal_reload_on_restart(make_app, tmp_path: Path) -> None:
     app2 = make_app(data_dir=data_dir)
     with TestClient(app2) as c2:
         page = c2.get(f"/r/{room_code}")
-        assert page.status_code == 200
+        assert page.status_code == 404
         assert "text/html" in page.headers["content-type"]
-        assert 'name="pin"' in page.text
+        assert "Комнаты нет" in page.text

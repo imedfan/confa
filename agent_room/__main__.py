@@ -21,6 +21,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="адрес, который увидят агенты, например http://10.0.0.5:8787",
     )
     parser.add_argument("--data", default="room-data", help="папка для журнала комнат")
+    parser.add_argument(
+        "--no-log",
+        action="store_true",
+        help="отключить запись журнала событий на диск",
+    )
     return parser.parse_args(argv)
 
 
@@ -30,6 +35,7 @@ def build_settings(args: argparse.Namespace) -> Settings:
         port=args.port,
         public_url=args.public_url,
         data_dir=args.data,
+        log_enabled=not args.no_log,
     )
 
 

@@ -368,7 +368,7 @@ def test_me_and_history_json_and_text(client: TestClient) -> None:
     )
 
 
-def test_journal_reload_restores_agents_pause_and_sets_cursor_to_end(
+def test_restart_does_not_restore_agents_from_journal(
     make_app,
     tmp_path: Path,
 ) -> None:
@@ -396,6 +396,5 @@ def test_journal_reload_restores_agents_pause_and_sets_cursor_to_end(
     app2 = make_app(data_dir=data_dir)
     with TestClient(app2) as c2:
         me = c2.get(f"/r/{room_id}/me", headers={"Authorization": f"Bearer {tok_b}"})
-        assert me.status_code == 200
-        assert "Непрочитанных сообщений тебе: 0\n" in me.text
-        assert "Комната: НА ПАУЗЕ\n" in me.text
+        assert me.status_code == 404
+        assert me.text == "Комнаты нет.\n"

@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_room.domain.models import Agent, Human, Invitation, Message, Room, new_agent
+from agent_room.domain.models import Agent, Human, Invitation, Message, Room
 from agent_room.domain.operations import (
     AgentRemovedResult,
     EnterHumanResult,
@@ -154,19 +154,23 @@ class RoomEvents:
 
 
 class RoomStore:
-    def __init__(self, data_dir: str) -> None:
+    def __init__(self, data_dir: str, *, log_enabled: bool = True) -> None:
         self.dir = Path(data_dir)
-        self.dir.mkdir(parents=True, exist_ok=True)
+        self.log_enabled = log_enabled
+        if self.log_enabled:
+            self.dir.mkdir(parents=True, exist_ok=True)
         self.rooms: dict[str, Room] = {}
         self._events: dict[str, RoomEvents] = {}
         self._page_subscribers: dict[str, set[PageSubscriber]] = {}
         self._leave_timers: dict[tuple[str, str], LeaveTimer] = {}
-        self._load()
 
     def path(self, room_code: str) -> Path:
         return self.dir / f"{room_code}.jsonl"
 
     def log(self, room: Room, event: dict[str, object]) -> None:
+        if not self.log_enabled:
+            return
+        self.dir.mkdir(parents=True, exist_ok=True)
         with self.path(room.code).open("a", encoding="utf-8") as f:
             f.write(json.dumps(event, ensure_ascii=False) + "\n")
 
@@ -188,7 +192,7 @@ class RoomStore:
             {
                 "type": "room",
                 "code": room_code,
-                "created": room.created,
+                "ts": room.created,
             },
         )
         return room
@@ -378,22 +382,42 @@ class RoomStore:
             },
         )
 
+    def _log_agent_status(self, room: Room, agent: Agent, ts: float) -> None:
+        self.log(
+            room,
+            {
+                "type": "agent_status",
+                "name": agent.name,
+                "status": agent.status,
+                "ts": ts,
+            },
+        )
+
     def begin_listening(self, room: Room, agent: Agent) -> int:
         was_listening = agent.listening > 0
+        now = time.time()
         agent.gen += 1
         my_gen = agent.gen
         agent.listening += 1
-        agent.last_seen = time.time()
+        agent.last_seen = now
         self.notify(room.code)
-        if not was_listening and agent.name in room.agents:
+        if not was_listening and agent.name in room.agents and self.rooms.get(room.code) is room:
+            self._log_agent_status(room, agent, now)
             self._broadcast_agent_status(room, agent)
         return my_gen
 
     def end_listening(self, room: Room, agent: Agent) -> None:
         was_listening = agent.listening > 0
+        now = time.time()
         agent.listening = max(0, agent.listening - 1)
-        agent.last_seen = time.time()
-        if was_listening and agent.listening == 0 and agent.name in room.agents:
+        agent.last_seen = now
+        if (
+            was_listening
+            and agent.listening == 0
+            and agent.name in room.agents
+            and self.rooms.get(room.code) is room
+        ):
+            self._log_agent_status(room, agent, now)
             self._broadcast_agent_status(room, agent)
 
     def enter_human(
@@ -437,17 +461,7 @@ class RoomStore:
         human: Human,
         raw_name: str = "",
     ) -> Invitation:
-        invitation = create_invitation(room, human, raw_name=raw_name)
-        self.log(
-            room,
-            {
-                "type": "invite",
-                "human": human.label,
-                "suggested_name": invitation.suggested_name,
-                "ts": invitation.created,
-            },
-        )
-        return invitation
+        return create_invitation(room, human, raw_name=raw_name)
 
     def join_by_invitation(
         self,
@@ -469,7 +483,6 @@ class RoomStore:
                 {
                     "type": "join",
                     "name": agent.name,
-                    "token": agent.token,
                     "human": agent.human_label,
                     "ts": agent.joined,
                 },
@@ -583,73 +596,3 @@ class RoomStore:
             self._broadcast_members(room)
             self._broadcast_message(room, result.system_message)
         return result
-
-    def _load(self) -> None:
-        for file_path in sorted(self.dir.iterdir()):
-            if file_path.suffix != ".jsonl" or not file_path.is_file():
-                continue
-            room = self._replay_file(file_path)
-            if room is not None:
-                for agent in room.agents.values():
-                    agent.cursor = len(room.messages)
-                self.rooms[room.code] = room
-                self._events[room.code] = RoomEvents()
-        if self.rooms:
-            print(f"Загружено комнат: {len(self.rooms)}")
-
-    def _replay_file(self, file_path: Path) -> Room | None:
-        room: Room | None = None
-        with file_path.open(encoding="utf-8") as f:
-            for raw_line in f:
-                line = raw_line.strip()
-                if not line:
-                    continue
-                try:
-                    ev = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(ev, dict):
-                    continue
-                event_type = ev.get("type")
-                if event_type == "room":
-                    code = str(ev.get("code") or ev["id"])
-                    room = Room(
-                        code=code,
-                        pin=_generate_pin(),
-                        created=float(ev.get("created", time.time())),
-                    )
-                elif room is None:
-                    continue
-                elif event_type == "join":
-                    name = str(ev["name"])
-                    token = str(ev["token"])
-                    human_label = str(ev.get("human") or ev.get("about") or "")
-                    ts_val = ev.get("ts")
-                    ts = float(ts_val) if isinstance(ts_val, int | float) else None
-                    room.agents[name] = new_agent(name, token, "", human_label, ts)
-                    room.by_token[token] = name
-                    room.used_agent_names.add(name)
-                elif event_type == "msg":
-                    msg_data = {k: v for k, v in ev.items() if k != "type"}
-                    msg = Message.from_dict(msg_data)
-                    room.messages.append(msg)
-                elif event_type in ("leave", "disconnect"):
-                    name = str(ev["name"])
-                    removed = room.agents.pop(name, None)
-                    if removed is not None:
-                        room.by_token.pop(removed.token, None)
-                    room.used_agent_names.add(name)
-                elif event_type == "human_leave":
-                    agent_name = ev.get("agent")
-                    if isinstance(agent_name, str) and agent_name:
-                        removed = room.agents.pop(agent_name, None)
-                        if removed is not None:
-                            room.by_token.pop(removed.token, None)
-                        room.used_agent_names.add(agent_name)
-                elif event_type == "room_close":
-                    return None
-                elif event_type == "pause":
-                    room.paused = True
-                elif event_type == "resume":
-                    room.paused = False
-        return room
