@@ -10,6 +10,7 @@ let currentAgents = [];
 let socket = null;
 let reconnectTimer = null;
 let reconnectDelay = 500;
+let leaving = false;
 
 const $ = id => document.getElementById(id);
 
@@ -212,6 +213,7 @@ function connectSocket() {
   };
   ws.onclose = ev => {
     if (socket === ws) socket = null;
+    if (leaving) return;
     if (ev.code === WS_CLOSE_UNAUTHORIZED || ev.code === WS_CLOSE_ROOM_NOT_FOUND) {
       location.reload();
       return;
@@ -234,6 +236,16 @@ async function disconnectAgent(name) {
   if (resp.status === 401 || resp.status === 404) {
     location.reload();
   }
+}
+
+async function leaveRoom() {
+  leaving = true;
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  await fetch(R + '/exit', { method: 'POST' });
+  location.reload();
 }
 
 $('open-invite').onclick = () => {
@@ -300,4 +312,5 @@ $('copy-prompt').onclick = async () => {
 
 $('pause').onclick = () => roomAction('pause');
 $('resume').onclick = () => roomAction('resume');
+$('leave').onclick = () => leaveRoom();
 connectSocket();

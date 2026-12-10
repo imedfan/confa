@@ -45,6 +45,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         port=settings.port,
         workers=1,
         access_log=False,
+        ws_ping_interval=settings.ws_ping_interval,
+        ws_ping_timeout=settings.ws_ping_timeout,
     )
 
 

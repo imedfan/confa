@@ -44,6 +44,10 @@ header button,
 header button {
   margin-left: 8px;
 }
+#leave {
+  color: #8a1f1f;
+  border-color: #e3b7b7;
+}
 button:disabled {
   opacity: 0.5;
   cursor: not-allowed;

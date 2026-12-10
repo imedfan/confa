@@ -138,6 +138,19 @@ class AgentRemovedResult:
     system_message: Message
 
 
+@dataclass(frozen=True)
+class HumanLeftResult:
+    human_label: str
+    agent_name: str | None
+    agent_reason: str | None
+    system_message: Message
+    room_empty: bool
+
+
+def is_room_empty(room: Room) -> bool:
+    return not room.humans and not room.agents
+
+
 def normalize_agent_name(raw_name: str) -> str:
     return raw_name.strip().lstrip("@").lower()
 
@@ -161,7 +174,9 @@ def suggest_agent_name(room: Room, exclude_session_id: str | None = None) -> str
     pending = {
         inv.suggested_name
         for inv in room.invitations.values()
-        if inv.status == "active" and inv.human_session_id != exclude_session_id
+        if inv.status == "active"
+        and inv.human_session_id in room.humans
+        and inv.human_session_id != exclude_session_id
     }
     for animal in ANIMAL_NAMES:
         if animal not in occupied and animal not in pending:
@@ -488,4 +503,44 @@ def disconnect_agent(
         reason=f"Тебя отключил {human.label}.",
         announcement=f"@{agent.name} отключён: {human.label}",
         ts=ts,
+    )
+
+
+def leave_human(
+    room: Room,
+    human: Human,
+    ts: float | None = None,
+) -> HumanLeftResult:
+    now = ts if ts is not None else time.time()
+    room.humans.pop(human.session_id, None)
+    agent = agent_of_human(room, human.session_id)
+    if agent is not None:
+        removed = _remove_agent(
+            room,
+            agent,
+            reason="Твой человек вышел из комнаты.",
+            announcement=f"@{agent.name} вышел: {human.label} покинул комнату",
+            ts=now,
+        )
+        return HumanLeftResult(
+            human_label=human.label,
+            agent_name=removed.agent_name,
+            agent_reason=removed.reason,
+            system_message=removed.system_message,
+            room_empty=is_room_empty(room),
+        )
+    sys_msg = append_message(
+        room,
+        "system",
+        "system",
+        f"{human.label} вышел",
+        mentions=[],
+        ts=now,
+    )
+    return HumanLeftResult(
+        human_label=human.label,
+        agent_name=None,
+        agent_reason=None,
+        system_message=sys_msg,
+        room_empty=is_room_empty(room),
     )

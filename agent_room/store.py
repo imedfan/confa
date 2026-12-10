@@ -9,18 +9,24 @@ from agent_room.domain.models import Agent, Human, Invitation, Message, Room, ne
 from agent_room.domain.operations import (
     AgentRemovedResult,
     EnterHumanResult,
+    HumanLeftResult,
     JoinResult,
     PauseResult,
     PostMessageResult,
     create_invitation,
     disconnect_agent,
     enter_human,
+    is_room_empty,
     join_by_invitation,
     leave_agent,
+    leave_human,
     post_agent_message,
     set_paused,
     suggest_agent_name,
 )
+
+WS_CLOSE_UNAUTHORIZED = 4401
+WS_CLOSE_ROOM_NOT_FOUND = 4404
 
 
 def human_payload(human: Human, agent_name: str | None = None) -> dict[str, object]:
@@ -89,11 +95,26 @@ def build_room_snapshot(room: Room, human: Human, room_link: str) -> dict[str, o
     }
 
 
+@dataclass(frozen=True)
+class ClosePageSocket:
+    code: int
+    reason: str
+
+
+PageEvent = dict[str, object] | ClosePageSocket
+
+
 @dataclass(eq=False)
 class PageSubscriber:
     human_session_id: str
-    queue: asyncio.Queue[dict[str, object]]
+    queue: asyncio.Queue[PageEvent]
     loop: asyncio.AbstractEventLoop
+
+
+@dataclass(eq=False)
+class LeaveTimer:
+    loop: asyncio.AbstractEventLoop
+    handle: asyncio.TimerHandle
 
 
 def _generate_pin() -> str:
@@ -134,6 +155,7 @@ class RoomStore:
         self.rooms: dict[str, Room] = {}
         self._events: dict[str, RoomEvents] = {}
         self._page_subscribers: dict[str, set[PageSubscriber]] = {}
+        self._leave_timers: dict[tuple[str, str], LeaveTimer] = {}
         self._load()
 
     def path(self, room_code: str) -> Path:
@@ -181,7 +203,73 @@ class RoomStore:
         if room_events is not None:
             room_events.notify()
 
+    def _has_page_subscribers(self, room_code: str, human_session_id: str) -> bool:
+        subscribers = self._page_subscribers.get(room_code)
+        if not subscribers:
+            return False
+        return any(s.human_session_id == human_session_id for s in subscribers)
+
+    def _cancel_timer(self, timer: LeaveTimer) -> None:
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if current_loop is timer.loop:
+            timer.handle.cancel()
+        elif not timer.loop.is_closed():
+            timer.loop.call_soon_threadsafe(timer.handle.cancel)
+
+    def _cancel_leave_timer(self, room_code: str, human_session_id: str) -> None:
+        timer = self._leave_timers.pop((room_code, human_session_id), None)
+        if timer is not None:
+            self._cancel_timer(timer)
+
+    def _cancel_room_timers(self, room_code: str) -> None:
+        keys = [key for key in self._leave_timers if key[0] == room_code]
+        for key in keys:
+            timer = self._leave_timers.pop(key, None)
+            if timer is not None:
+                self._cancel_timer(timer)
+
+    def cancel_all_timers(self) -> None:
+        timers = list(self._leave_timers.values())
+        self._leave_timers.clear()
+        for timer in timers:
+            self._cancel_timer(timer)
+
+    def _schedule_leave_timer(
+        self,
+        room_code: str,
+        human_session_id: str,
+        timeout: float,
+    ) -> None:
+        key = (room_code, human_session_id)
+        self._cancel_leave_timer(room_code, human_session_id)
+        loop = asyncio.get_running_loop()
+        timer: LeaveTimer | None = None
+
+        def _fire() -> None:
+            if timer is not None and self._leave_timers.get(key) is timer:
+                self._on_human_leave_timeout(room_code, human_session_id)
+
+        handle = loop.call_later(max(0.0, timeout), _fire)
+        timer = LeaveTimer(loop=loop, handle=handle)
+        self._leave_timers[key] = timer
+
+    def _on_human_leave_timeout(self, room_code: str, human_session_id: str) -> None:
+        self._leave_timers.pop((room_code, human_session_id), None)
+        if self._has_page_subscribers(room_code, human_session_id):
+            return
+        room = self.rooms.get(room_code)
+        if room is None:
+            return
+        human = room.humans.get(human_session_id)
+        if human is None:
+            return
+        self.leave_human(room, human)
+
     def subscribe_page(self, room_code: str, human_session_id: str) -> PageSubscriber:
+        self._cancel_leave_timer(room_code, human_session_id)
         subscriber = PageSubscriber(
             human_session_id=human_session_id,
             queue=asyncio.Queue(),
@@ -190,15 +278,28 @@ class RoomStore:
         self._page_subscribers.setdefault(room_code, set()).add(subscriber)
         return subscriber
 
-    def unsubscribe_page(self, room_code: str, subscriber: PageSubscriber) -> None:
+    def unsubscribe_page(
+        self,
+        room_code: str,
+        subscriber: PageSubscriber,
+        *,
+        leave_timeout: float | None = None,
+    ) -> None:
         subscribers = self._page_subscribers.get(room_code)
-        if subscribers is None:
+        if subscribers is not None:
+            subscribers.discard(subscriber)
+            if not subscribers:
+                self._page_subscribers.pop(room_code, None)
+        if leave_timeout is None:
             return
-        subscribers.discard(subscriber)
-        if not subscribers:
-            self._page_subscribers.pop(room_code, None)
+        if self._has_page_subscribers(room_code, subscriber.human_session_id):
+            return
+        room = self.rooms.get(room_code)
+        if room is None or subscriber.human_session_id not in room.humans:
+            return
+        self._schedule_leave_timer(room_code, subscriber.human_session_id, leave_timeout)
 
-    def _push_page_event(self, subscriber: PageSubscriber, event: dict[str, object]) -> None:
+    def _push_page_event(self, subscriber: PageSubscriber, event: PageEvent) -> None:
         try:
             current_loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -209,11 +310,40 @@ class RoomStore:
             subscriber.loop.call_soon_threadsafe(subscriber.queue.put_nowait, event)
 
     def _broadcast_page_event(self, room_code: str, event: dict[str, object]) -> None:
+        room = self.rooms.get(room_code)
+        subscribers = self._page_subscribers.get(room_code)
+        if room is None or not subscribers:
+            return
+        for subscriber in list(subscribers):
+            if subscriber.human_session_id in room.humans:
+                self._push_page_event(subscriber, event)
+
+    def _close_human_sockets(
+        self,
+        room_code: str,
+        human_session_id: str,
+        code: int,
+        reason: str,
+    ) -> None:
         subscribers = self._page_subscribers.get(room_code)
         if not subscribers:
             return
+        close_event = ClosePageSocket(code=code, reason=reason)
         for subscriber in list(subscribers):
-            self._push_page_event(subscriber, event)
+            if subscriber.human_session_id == human_session_id:
+                self._push_page_event(subscriber, close_event)
+
+    def _close_room(self, room: Room, ts: float) -> None:
+        self.log(room, {"type": "room_close", "code": room.code, "ts": ts})
+        self._cancel_room_timers(room.code)
+        self.notify(room.code)
+        self.rooms.pop(room.code, None)
+        self._events.pop(room.code, None)
+        subscribers = self._page_subscribers.get(room.code)
+        if subscribers:
+            close_event = ClosePageSocket(code=WS_CLOSE_ROOM_NOT_FOUND, reason="Комнаты нет.")
+            for subscriber in list(subscribers):
+                self._push_page_event(subscriber, close_event)
 
     def _broadcast_members(self, room: Room) -> None:
         subscribers = self._page_subscribers.get(room.code)
@@ -389,9 +519,12 @@ class RoomStore:
             },
         )
         self._log_message(room, result.system_message)
-        self.notify(room.code)
-        self._broadcast_members(room)
-        self._broadcast_message(room, result.system_message)
+        if is_room_empty(room):
+            self._close_room(room, result.system_message.ts)
+        else:
+            self.notify(room.code)
+            self._broadcast_members(room)
+            self._broadcast_message(room, result.system_message)
         return result
 
     def disconnect_agent(
@@ -411,9 +544,39 @@ class RoomStore:
             },
         )
         self._log_message(room, result.system_message)
-        self.notify(room.code)
-        self._broadcast_members(room)
-        self._broadcast_message(room, result.system_message)
+        if is_room_empty(room):
+            self._close_room(room, result.system_message.ts)
+        else:
+            self.notify(room.code)
+            self._broadcast_members(room)
+            self._broadcast_message(room, result.system_message)
+        return result
+
+    def leave_human(self, room: Room, human: Human) -> HumanLeftResult:
+        self._cancel_leave_timer(room.code, human.session_id)
+        result = leave_human(room, human)
+        self.log(
+            room,
+            {
+                "type": "human_leave",
+                "label": result.human_label,
+                "agent": result.agent_name,
+                "ts": result.system_message.ts,
+            },
+        )
+        self._log_message(room, result.system_message)
+        if result.room_empty:
+            self._close_room(room, result.system_message.ts)
+        else:
+            self._close_human_sockets(
+                room.code,
+                human.session_id,
+                WS_CLOSE_UNAUTHORIZED,
+                "Вы вышли из комнаты.",
+            )
+            self.notify(room.code)
+            self._broadcast_members(room)
+            self._broadcast_message(room, result.system_message)
         return result
 
     def _load(self) -> None:
@@ -471,6 +634,15 @@ class RoomStore:
                     if removed is not None:
                         room.by_token.pop(removed.token, None)
                     room.used_agent_names.add(name)
+                elif event_type == "human_leave":
+                    agent_name = ev.get("agent")
+                    if isinstance(agent_name, str) and agent_name:
+                        removed = room.agents.pop(agent_name, None)
+                        if removed is not None:
+                            room.by_token.pop(removed.token, None)
+                        room.used_agent_names.add(agent_name)
+                elif event_type == "room_close":
+                    return None
                 elif event_type == "pause":
                     room.paused = True
                 elif event_type == "resume":

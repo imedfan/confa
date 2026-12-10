@@ -27,14 +27,19 @@ from agent_room.domain.operations import (
     NameTakenError,
     PinLockedError,
 )
-from agent_room.store import build_members_payload, build_room_snapshot
+from agent_room.store import (
+    WS_CLOSE_ROOM_NOT_FOUND,
+    WS_CLOSE_UNAUTHORIZED,
+    ClosePageSocket,
+    PageEvent,
+    build_members_payload,
+    build_room_snapshot,
+)
 
 router = APIRouter()
 
 ROOM_NOT_FOUND_JSON = {"error": "Комнаты нет."}
 SESSION_REQUIRED_JSON = {"error": "Нужен вход по PIN."}
-WS_CLOSE_UNAUTHORIZED = 4401
-WS_CLOSE_ROOM_NOT_FOUND = 4404
 
 
 def _render_room_page(room: Room | None, request: Request) -> Response:
@@ -57,11 +62,14 @@ async def _wait_page_disconnect(websocket: WebSocket) -> None:
 
 async def _send_page_events(
     websocket: WebSocket,
-    queue: asyncio.Queue[dict[str, object]],
+    queue: asyncio.Queue[PageEvent],
 ) -> None:
     try:
         while True:
             event = await queue.get()
+            if isinstance(event, ClosePageSocket):
+                await websocket.close(code=event.code, reason=event.reason)
+                return
             await websocket.send_json(event)
     except WebSocketDisconnect:
         return
@@ -256,7 +264,11 @@ async def room_page_ws(room_code: str, websocket: WebSocket) -> None:
     except (WebSocketDisconnect, RuntimeError):
         return
     finally:
-        store.unsubscribe_page(room.code, subscriber)
+        store.unsubscribe_page(
+            room.code,
+            subscriber,
+            leave_timeout=settings.human_leave_timeout,
+        )
 
 
 @router.post("/r/{room_code}/pause")
@@ -304,3 +316,24 @@ async def disconnect_room_agent(
             status_code=404,
         )
     return json_response({"disconnected": result.agent_name, "by": human.label})
+
+
+@router.post("/r/{room_code}/exit")
+async def exit_room(room_code: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return json_response(ROOM_NOT_FOUND_JSON, status_code=404)
+    human = human_from_request(request, room)
+    if human is None:
+        return json_response(SESSION_REQUIRED_JSON, status_code=401)
+    result = store.leave_human(room, human)
+    resp = json_response(
+        {
+            "left": result.human_label,
+            "agent": result.agent_name,
+            "room_closed": result.room_empty,
+        }
+    )
+    resp.delete_cookie(key=SESSION_COOKIE_NAME, path=f"/r/{room.code}")
+    return resp

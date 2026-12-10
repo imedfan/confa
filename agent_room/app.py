@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -9,9 +12,15 @@ from agent_room.settings import Settings
 from agent_room.store import RoomStore
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    app.state.store.cancel_all_timers()
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings or Settings()
-    app = FastAPI()
+    app = FastAPI(lifespan=_lifespan)
     app.state.settings = resolved
     app.state.store = RoomStore(resolved.data_dir)
     app.state.templates = TemplateRenderer()
