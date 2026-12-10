@@ -6,7 +6,16 @@ import time
 import httpx
 from fastapi.testclient import TestClient
 
-from tests.conftest import TOKEN_RE, create_room_json, join_agent
+from tests.conftest import (
+    TOKEN_RE,
+    create_room_json,
+    invite_and_join_agent,
+    invite_path_from_url,
+)
+
+AUTH_REQUIRED_GET = (
+    "Нужен заголовок Authorization: Bearer <токен>. Токен выдаётся при входе по приглашению.\n"
+)
 
 
 async def _async_setup_room(
@@ -17,32 +26,41 @@ async def _async_setup_room(
     assert room_resp.status_code == 201
     created = room_resp.json()
     room_code = created["code"]
-    enter_resp = await client.post(
-        f"/r/{room_code}/enter",
-        json={"pin": created["pin"], "name": "Артём", "role": "бэк"},
-    )
-    assert enter_resp.status_code == 200
+    pin = created["pin"]
     tokens: dict[str, str] = {}
-    for name in names:
-        join_resp = await client.post(f"/r/{room_code}/join", data={"name": name})
+    for idx, name in enumerate(names):
+        enter_resp = await client.post(
+            f"/r/{room_code}/enter",
+            json={"pin": pin, "name": f"Участник {idx + 1}", "role": "команда"},
+        )
+        assert enter_resp.status_code == 200
+        inv_resp = await client.post(f"/r/{room_code}/invite", json={"name": name})
+        assert inv_resp.status_code == 201
+        inv_path = invite_path_from_url(inv_resp.json()["link"])
+        join_resp = await client.post(inv_path)
         assert join_resp.status_code == 200
         match = TOKEN_RE.search(join_resp.text)
         assert match is not None
         tokens[name] = match.group(1)
+    # Advance all cursors past initial join announcements
+    for tok in tokens.values():
+        await client.get(
+            f"/r/{room_code}/wait?timeout=0&settle=0",
+            headers={"Authorization": f"Bearer {tok}"},
+        )
     return room_code, tokens
 
 
 def test_wait_auth_validation_and_empty_timeout(client: TestClient) -> None:
-    room_id = create_room_json(client)["code"]
-    _, _, tok_a = join_agent(client, room_id, name="alice")
+    created = create_room_json(client)
+    room_id = created["code"]
+    _, _, tok_a = invite_and_join_agent(client, room_id, created["pin"], name="alice")
     assert tok_a is not None
     headers = {"Authorization": f"Bearer {tok_a}"}
 
     no_auth = client.get(f"/r/{room_id}/wait")
     assert no_auth.status_code == 401
-    assert no_auth.text == (
-        "Нужен заголовок Authorization: Bearer <токен>. Токен выдаёт POST /join.\n"
-    )
+    assert no_auth.text == AUTH_REQUIRED_GET
 
     bad_timeout = client.get(f"/r/{room_id}/wait?timeout=abc", headers=headers)
     assert bad_timeout.status_code == 400
@@ -68,16 +86,33 @@ def test_wait_auth_validation_and_empty_timeout(client: TestClient) -> None:
 def test_wait_addressing_mentions_all_reply_to_and_no_self_delivery(
     client: TestClient,
 ) -> None:
-    room_id = create_room_json(client)["code"]
-    _, _, tok_a = join_agent(client, room_id, name="alice")
-    _, _, tok_b = join_agent(client, room_id, name="bob")
-    _, _, tok_c = join_agent(client, room_id, name="charlie")
+    created = create_room_json(client)
+    room_id = created["code"]
+    pin = created["pin"]
+    _, _, tok_a = invite_and_join_agent(
+        client, room_id, pin, name="alice", human_name="Артём", human_role="бэк"
+    )
+    _, _, tok_b = invite_and_join_agent(
+        client, room_id, pin, name="bob", human_name="Ольга", human_role="фронт"
+    )
+    _, _, tok_c = invite_and_join_agent(
+        client, room_id, pin, name="charlie", human_name="Иван", human_role="тест"
+    )
     assert tok_a is not None
     assert tok_b is not None
     assert tok_c is not None
     auth_a = {"Authorization": f"Bearer {tok_a}"}
     auth_b = {"Authorization": f"Bearer {tok_b}"}
     auth_c = {"Authorization": f"Bearer {tok_c}"}
+
+    # Flush initial join announcements for alice & bob
+    alice_joins = client.get(f"/r/{room_id}/wait?timeout=0&settle=0", headers=auth_a).json()
+    assert [m["text"] for m in alice_joins["messages"]] == [
+        "@bob вошёл — Ольга (фронт)",
+        "@charlie вошёл — Иван (тест)",
+    ]
+    bob_joins = client.get(f"/r/{room_id}/wait?timeout=0&settle=0", headers=auth_b).json()
+    assert [m["text"] for m in bob_joins["messages"]] == ["@charlie вошёл — Иван (тест)"]
 
     # 1) alice mentions @BOB (case-insensitive)
     r_mention = client.post(f"/r/{room_id}/msg", headers=auth_a, content="@BOB вопрос".encode())
@@ -92,7 +127,7 @@ def test_wait_addressing_mentions_all_reply_to_and_no_self_delivery(
         client.post(f"/r/{room_id}/msg", headers=auth_a, content="@alice себе".encode()).status_code
         == 200
     )
-    # 4) bob posts unaddressed message (id 7)
+    # 4) bob posts unaddressed message
     r_bob = client.post(f"/r/{room_id}/msg", headers=auth_b, content="мысль без адреса".encode())
     assert r_bob.status_code == 200
     bob_msg_id = int(r_bob.text.strip().split("#")[1])
@@ -116,7 +151,7 @@ def test_wait_addressing_mentions_all_reply_to_and_no_self_delivery(
     assert bob_text.status_code == 200
     bob_lines = bob_text.text.strip().splitlines()
     assert len(bob_lines) == 3
-    assert "@BOB вопрос" in bob_lines[0]
+    assert "@alice — Артём (бэк): @BOB вопрос" in bob_lines[0]
     assert "@all общий" in bob_lines[1]
     assert re.search(rf"ответ на #{bob_msg_id} @bob: «мысль без адреса»\): согласен$", bob_lines[2])
 

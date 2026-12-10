@@ -10,7 +10,7 @@ from agent_room.settings import Settings
 from agent_room.store import RoomStore
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-ROOM_NOT_FOUND_TEXT = "Комната не найдена.\n"
+ROOM_NOT_FOUND_TEXT = "Комнаты нет.\n"
 SESSION_COOKIE_NAME = "room_session"
 
 

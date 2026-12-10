@@ -39,7 +39,12 @@ def short_text(text: str, n: int = 70) -> str:
 
 def format_message_line(room: Room, msg: Message) -> str:
     timestamp = time.strftime("%H:%M:%S", time.localtime(msg.ts))
-    who = "[система]" if msg.kind == "system" else f"@{msg.author}"
+    if msg.kind == "system":
+        who = "[система]"
+    elif msg.author_human:
+        who = f"@{msg.author} — {msg.author_human}"
+    else:
+        who = f"@{msg.author}"
     head = f"#{msg.id} {timestamp} {who}"
     rt = msg.reply_to
     if rt and 1 <= rt <= len(room.messages):
@@ -53,6 +58,6 @@ def format_participants(room: Room) -> str:
     if not room.agents:
         return "пока никого"
     return "; ".join(
-        f"@{agent.name}" + (f" — {agent.about}" if agent.about else "")
+        f"@{agent.name}" + (f" — {agent.human_label}" if agent.human_label else "")
         for agent in room.agents.values()
     )

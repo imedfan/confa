@@ -4,14 +4,15 @@ import secrets
 import time
 from pathlib import Path
 
-from agent_room.domain.models import Agent, Message, Room, new_agent
+from agent_room.domain.models import Agent, Human, Invitation, Message, Room, new_agent
 from agent_room.domain.operations import (
     EnterHumanResult,
     JoinResult,
     PauseResult,
     PostMessageResult,
+    create_invitation,
     enter_human,
-    join_agent,
+    join_by_invitation,
     post_agent_message,
     set_paused,
 )
@@ -134,19 +135,35 @@ class RoomStore:
         self.notify(room.code)
         return result
 
-    def join(
+    def create_invitation(
         self,
         room: Room,
-        raw_name: str,
-        raw_about: str,
-        max_about_length: int,
+        human: Human,
+        raw_name: str = "",
+    ) -> Invitation:
+        invitation = create_invitation(room, human, raw_name=raw_name)
+        self.log(
+            room,
+            {
+                "type": "invite",
+                "human": human.label,
+                "suggested_name": invitation.suggested_name,
+                "ts": invitation.created,
+            },
+        )
+        return invitation
+
+    def join_by_invitation(
+        self,
+        room: Room,
+        invite_code: str,
+        raw_name: str = "",
         current_agent: Agent | None = None,
     ) -> JoinResult:
-        result = join_agent(
+        result = join_by_invitation(
             room,
-            raw_name,
-            raw_about,
-            max_about_length=max_about_length,
+            invite_code,
+            raw_name=raw_name,
             current_agent=current_agent,
         )
         if result.is_new:
@@ -157,7 +174,7 @@ class RoomStore:
                     "type": "join",
                     "name": agent.name,
                     "token": agent.token,
-                    "about": agent.about,
+                    "human": agent.human_label,
                     "ts": agent.joined,
                 },
             )
@@ -233,11 +250,12 @@ class RoomStore:
                 elif event_type == "join":
                     name = str(ev["name"])
                     token = str(ev["token"])
-                    about = str(ev.get("about", ""))
+                    human_label = str(ev.get("human") or ev.get("about") or "")
                     ts_val = ev.get("ts")
                     ts = float(ts_val) if isinstance(ts_val, int | float) else None
-                    room.agents[name] = new_agent(name, token, about, ts)
+                    room.agents[name] = new_agent(name, token, "", human_label, ts)
                     room.by_token[token] = name
+                    room.used_agent_names.add(name)
                 elif event_type == "msg":
                     msg_data = {k: v for k, v in ev.items() if k != "type"}
                     msg = Message.from_dict(msg_data)

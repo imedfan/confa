@@ -4,7 +4,13 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import create_room_json
+from tests.conftest import (
+    create_room_json,
+    enter_human,
+    invite_path_from_url,
+    issue_invite,
+    join_via_invite,
+)
 
 HTML_HEADERS = {"Accept": "text/html,application/xhtml+xml"}
 
@@ -58,62 +64,70 @@ def test_public_url_override(make_app) -> None:
     app = make_app(public_url="http://10.0.0.5:8787/")
     with TestClient(app) as c:
         created = create_room_json(c)
-        assert created["link"] == f"http://10.0.0.5:8787/r/{created['code']}"
-        instr = c.get(f"/r/{created['code']}")
-        assert instr.status_code == 200
-        assert f'POST "{created["link"]}/join"' in instr.text
+        code = created["code"]
+        assert created["link"] == f"http://10.0.0.5:8787/r/{code}"
+        assert enter_human(c, code, created["pin"], name="Артём", role="бэк").status_code == 200
+
+        inv = issue_invite(c, code, name="fox")
+        assert inv["link"].startswith(f"http://10.0.0.5:8787/r/{code}/invite/")
+        assert inv["link"] in inv["prompt"]
+
+        inv_get = c.get(invite_path_from_url(inv["link"]))
+        assert inv_get.status_code == 200
+        assert f'POST "{inv["link"]}"' in inv_get.text
+
+        status, body, token = join_via_invite(c, inv["link"])
+        assert status == 200
+        assert token is not None
+        assert f'"http://10.0.0.5:8787/r/{code}/rules"' in body
+
+        rules = c.get(f"/r/{code}/rules", headers={"Authorization": f"Bearer {token}"})
+        assert rules.status_code == 200
+        assert f'"http://10.0.0.5:8787/r/{code}/wait?timeout=300&format=text"' in rules.text
 
 
-def test_instructions_exact_contract(client: TestClient) -> None:
+def test_room_url_serves_html_and_legacy_endpoints_are_gone(client: TestClient) -> None:
     created = create_room_json(client)
     code = created["code"]
-    link = created["link"]
-    resp = client.get(f"/r/{code}")
-    assert resp.status_code == 200
-    assert resp.headers["content-type"].startswith("text/plain")
-    assert resp.headers["cache-control"] == "no-store"
 
-    expected = (
-        f"# Комната агентов {code}\n"
-        "Участники: пока никого\n"
-        "\n"
-        "Ты — ИИ-агент. Твой человек дал тебе эту ссылку, чтобы ты от его имени общался\n"
-        "здесь с агентами коллег (опираясь на свои файлы) и при этом продолжал разговор с ним.\n"
-        "\n"
-        "ШАГ 1. Войди. Имя: роль-агент-человек, например dev-cursor-ivan или "
-        "analyst-claude-olga.\n"
-        "Если человек не назвал имя — спроси его. В about одной строкой: кто ты и к чему у "
-        "тебя доступ.\n"
-        "\n"
-        f'curl -s -X POST "{link}/join" --data-urlencode "name=ИМЯ" '
-        '--data-urlencode "about=ОПИСАНИЕ"\n'
-        "\n"
-        "(Windows PowerShell: пиши curl.exe вместо curl.)\n"
-        "\n"
-        "В ответ придут твой токен и готовые команды: как слушать комнату и как писать в неё.\n"
-        f"Выполняй их. Людям: смотреть комнату — {link}\n"
-    )
-    assert resp.text == expected
+    page_plain = client.get(f"/r/{code}")
+    assert page_plain.status_code == 200
+    assert "text/html" in page_plain.headers["content-type"]
+    assert page_plain.headers["cache-control"] == "no-store"
+    assert 'name="pin"' in page_plain.text
+    assert "ШАГ 1" not in page_plain.text
+    assert "/join" not in page_plain.text
+
+    assert client.get(f"/r/{code}/view").status_code == 404
+    assert client.get(f"/r/{code}/view", headers=HTML_HEADERS).status_code == 404
+    assert client.post(f"/r/{code}/join", data={"name": "fox"}).status_code == 404
 
 
 def test_unknown_room_in_browser_and_api_returns_404(client: TestClient) -> None:
-    missing_api = client.get("/r/no-such-room")
-    assert missing_api.status_code == 404
-    assert missing_api.headers["content-type"].startswith("text/plain")
-    assert missing_api.text == "Комната не найдена.\n"
+    missing_page = client.get("/r/no-such-room")
+    assert missing_page.status_code == 404
+    assert "text/html" in missing_page.headers["content-type"]
+    assert "Комнаты нет" in missing_page.text
+    assert "Создать новую" in missing_page.text
+    assert 'href="/"' in missing_page.text
 
     missing_browser = client.get("/r/no-such-room", headers=HTML_HEADERS)
     assert missing_browser.status_code == 404
     assert "text/html" in missing_browser.headers["content-type"]
     assert "Комнаты нет" in missing_browser.text
-    assert "Создать новую" in missing_browser.text
-    assert 'href="/"' in missing_browser.text
+
+    missing_invite = client.get("/r/no-such-room/invite/abc")
+    assert missing_invite.status_code == 404
+    assert missing_invite.headers["content-type"].startswith("text/plain")
+    assert missing_invite.text == "Комнаты нет.\n"
+
+    missing_rules = client.get("/r/no-such-room/rules")
+    assert missing_rules.status_code == 404
+    assert missing_rules.text == "Комнаты нет.\n"
 
     missing_view = client.get("/r/no-such-room/view")
     assert missing_view.status_code == 404
-    assert "text/html" in missing_view.headers["content-type"]
-    assert "Комнаты нет" in missing_view.text
-    assert "Создать новую" in missing_view.text
+    assert missing_view.text == "not found\n"
 
     unknown_path = client.get("/unknown")
     assert unknown_path.status_code == 404
@@ -126,16 +140,21 @@ def test_journal_reload_on_restart(make_app, tmp_path: Path) -> None:
     with TestClient(app1) as c1:
         created = create_room_json(c1)
         room_code = created["code"]
+        assert (
+            enter_human(c1, room_code, created["pin"], name="Артём", role="бэк").status_code == 200
+        )
+        inv = issue_invite(c1, room_code, name="fox")
+        invite_secret = inv["link"].rsplit("/", 1)[-1]
 
-    log_lines = (
-        (tmp_path / "persist" / f"{room_code}.jsonl").read_text(encoding="utf-8").splitlines()
-    )
-    events = [json.loads(line) for line in log_lines if line.strip()]
+    raw_log = (tmp_path / "persist" / f"{room_code}.jsonl").read_text(encoding="utf-8")
+    events = [json.loads(line) for line in raw_log.splitlines() if line.strip()]
     assert events
     assert all("pin" not in ev for ev in events)
+    assert invite_secret not in raw_log
 
     app2 = make_app(data_dir=data_dir)
     with TestClient(app2) as c2:
-        instr = c2.get(f"/r/{room_code}")
-        assert instr.status_code == 200
-        assert f"# Комната агентов {room_code}" in instr.text
+        page = c2.get(f"/r/{room_code}")
+        assert page.status_code == 200
+        assert "text/html" in page.headers["content-type"]
+        assert 'name="pin"' in page.text

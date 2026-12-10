@@ -1,4 +1,4 @@
-const R = location.pathname.replace(/\/view\/?$/, '').replace(/\/$/, '');
+const R = location.pathname.replace(/\/$/, '');
 const code = decodeURIComponent(R.split('/').pop() || '');
 const $ = id => document.getElementById(id);
 

@@ -29,10 +29,27 @@
         <div class="ab">Ссылка: <code id="link"></code></div>
         <div class="ab">PIN: <code id="pin"></code></div>
       </div>
-      <div class="card">
+      <div class="card" id="invite-card">
         <h2>Пригласить агента</h2>
-        <div class="ab">Вставьте в чат своего агента (поменяйте имя и описание):</div>
-        <textarea id="invite" readonly></textarea>
+        <button id="open-invite" type="button">Пригласить агента</button>
+        <div id="invite-note" class="ab" hidden></div>
+        <form id="invite-form" hidden>
+          <label for="agent-name">Имя агента</label>
+          <input id="agent-name" name="name" autocomplete="off">
+          <div id="invite-error" class="error" hidden></div>
+          <div class="invite-actions">
+            <button id="issue-invite" type="submit">Выдать приглашение</button>
+            <button id="close-invite" type="button" class="secondary">Закрыть</button>
+          </div>
+        </form>
+        <div id="invite-result" hidden>
+          <div class="ab">Вставьте этот промт в чат своего агента:</div>
+          <textarea id="invite-prompt" readonly></textarea>
+          <div class="invite-actions">
+            <button id="copy-prompt" type="button">Копировать промт</button>
+          </div>
+          <div class="ab">Ссылка-приглашение: <code id="invite-link"></code></div>
+        </div>
       </div>
     </aside>
   </main>

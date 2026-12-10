@@ -21,25 +21,63 @@ from agent_room.api.common import (
 from agent_room.domain.delivery import count_pending, format_message_line, pending_messages
 from agent_room.domain.models import Message
 from agent_room.domain.operations import (
+    CannotRenameAgentError,
     EmptyMessageError,
+    ForeignInvitationError,
+    HumanAlreadyHasAgentError,
     InvalidNameError,
+    InvitationHumanMissingError,
+    InvitationNotFoundError,
+    InvitationReplacedError,
+    InvitationUsedError,
     MessageNotFoundError,
     MessageTooLongError,
     NameTakenError,
     RoomPausedError,
+    inspect_invitation,
 )
 
 router = APIRouter()
 
-AUTH_REQUIRED_GET = "Нужен заголовок Authorization: Bearer <токен>. Токен выдаёт POST /join.\n"
+AUTH_REQUIRED_GET = (
+    "Нужен заголовок Authorization: Bearer <токен>. Токен выдаётся при входе по приглашению.\n"
+)
 AUTH_REQUIRED_POST = "Нужен заголовок Authorization: Bearer <токен>.\n"
-INVALID_NAME_TEXT = "Имя: латиница, цифры и дефис, 2–48 символов, например dev-cursor-ivan.\n"
+INVALID_NAME_TEXT = "Имя: латиница, цифры и дефис, 2–48 символов, не all и не system.\n"
+INVITE_NOT_FOUND_TEXT = "Приглашение не найдено.\n"
+INVITE_REPLACED_TEXT = (
+    "Приглашение отменено: выдано новое. Попроси своего человека прислать новую ссылку.\n"
+)
+INVITE_USED_TEXT = "Приглашение уже использовано.\n"
+INVITE_EXPIRED_TEXT = "Приглашение больше не действует.\n"
 ROOM_PAUSED_TEXT = "Комната на паузе: не пиши сюда, скажи об этом своему человеку.\n"
 SUPERSEDED_TEXT = "Запущен другой слушатель этого агента; этот остановлен.\n"
 
 
-@router.post("/r/{room_code}/join")
-async def join_room(room_code: str, request: Request) -> Response:
+@router.get("/r/{room_code}/invite/{invite_code}")
+async def get_invitation(room_code: str, invite_code: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    try:
+        invitation, human = inspect_invitation(room, invite_code)
+    except InvitationNotFoundError:
+        return text_response(INVITE_NOT_FOUND_TEXT, status_code=404)
+    except InvitationReplacedError:
+        return text_response(INVITE_REPLACED_TEXT, status_code=410)
+    except InvitationUsedError:
+        return text_response(INVITE_USED_TEXT, status_code=410)
+    except InvitationHumanMissingError:
+        return text_response(INVITE_EXPIRED_TEXT, status_code=410)
+    settings = get_settings(request)
+    templates = get_templates(request)
+    invite_link = f"{public_url(request, settings)}/r/{room.code}/invite/{invitation.code}"
+    return text_response(templates.render_invitation(room, human, invitation, invite_link))
+
+
+@router.post("/r/{room_code}/invite/{invite_code}")
+async def accept_invitation(room_code: str, invite_code: str, request: Request) -> Response:
     store = get_store(request)
     room = store.get(room_code)
     if room is None:
@@ -50,22 +88,59 @@ async def join_room(room_code: str, request: Request) -> Response:
     form = parse_form(await read_body_text(request), content_type)
     current_agent = agent_from_request(request, room)
     try:
-        result = store.join(
+        result = store.join_by_invitation(
             room,
+            invite_code=invite_code,
             raw_name=form.get("name") or "",
-            raw_about=form.get("about") or "",
-            max_about_length=settings.max_about_length,
             current_agent=current_agent,
+        )
+    except InvitationNotFoundError:
+        return text_response(INVITE_NOT_FOUND_TEXT, status_code=404)
+    except InvitationReplacedError:
+        return text_response(INVITE_REPLACED_TEXT, status_code=410)
+    except InvitationUsedError:
+        return text_response(INVITE_USED_TEXT, status_code=410)
+    except InvitationHumanMissingError:
+        return text_response(INVITE_EXPIRED_TEXT, status_code=410)
+    except ForeignInvitationError as exc:
+        return text_response(
+            f"Это чужое приглашение: ты уже в комнате как @{exc.agent_name}.\n",
+            status_code=403,
+        )
+    except CannotRenameAgentError as exc:
+        return text_response(
+            f"После входа сменить имя нельзя: ты уже в комнате как @{exc.agent_name}.\n",
+            status_code=409,
+        )
+    except HumanAlreadyHasAgentError as exc:
+        return text_response(
+            f"У этого человека уже есть агент @{exc.agent_name} в комнате.\n",
+            status_code=409,
         )
     except InvalidNameError:
         return text_response(INVALID_NAME_TEXT, status_code=400)
     except NameTakenError as exc:
         return text_response(
-            f"Имя @{exc.name} уже занято. Возьми другое, например @{exc.name}-2.\n",
+            f"Имя @{exc.name} уже занято. Выбери другое имя.\n",
             status_code=409,
         )
     base = f"{public_url(request, settings)}/r/{room.code}"
-    return text_response(templates.render_cheat_sheet(room, result.agent, base))
+    return text_response(templates.render_joined(room, result.agent, base))
+
+
+@router.get("/r/{room_code}/rules")
+async def agent_rules(room_code: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    agent = agent_from_request(request, room)
+    if agent is None:
+        return text_response(AUTH_REQUIRED_GET, status_code=401)
+    settings = get_settings(request)
+    templates = get_templates(request)
+    base = f"{public_url(request, settings)}/r/{room.code}"
+    return text_response(templates.render_rules(room, agent, base))
 
 
 @router.get("/r/{room_code}/history")
@@ -74,6 +149,9 @@ async def room_history(room_code: str, request: Request) -> Response:
     room = store.get(room_code)
     if room is None:
         return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
+    agent = agent_from_request(request, room)
+    if agent is None:
+        return text_response(AUTH_REQUIRED_GET, status_code=401)
     if request.query_params.get("format") == "text":
         lines = [format_message_line(room, msg) for msg in room.messages] or [
             "(сообщений пока нет)"

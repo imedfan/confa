@@ -1,6 +1,8 @@
-const R = location.pathname.replace(/\/view\/?$/, '').replace(/\/$/, '');
+const R = location.pathname.replace(/\/$/, '');
 let since = 0;
 let filled = false;
+let suggestedAgentName = '';
+let nameEdited = false;
 const $ = id => document.getElementById(id);
 
 function el(tag, cls, text) {
@@ -28,6 +30,26 @@ function ago(s) {
   return s < 60 ? s + ' с назад' : Math.round(s / 60) + ' мин назад';
 }
 
+function updateInviteState(d) {
+  suggestedAgentName = d.suggested_agent_name || '';
+  const openBtn = $('open-invite');
+  const note = $('invite-note');
+  if (!d.can_invite) {
+    openBtn.disabled = true;
+    note.textContent = d.me && d.me.agent ? 'Ваш агент @' + d.me.agent + ' уже в комнате.' : 'Ваш агент уже в комнате.';
+    note.hidden = false;
+    $('invite-form').hidden = true;
+    $('invite-result').hidden = true;
+    nameEdited = false;
+  } else {
+    openBtn.disabled = false;
+    note.hidden = true;
+    if (!$('invite-form').hidden && !nameEdited && suggestedAgentName) {
+      $('agent-name').value = suggestedAgentName;
+    }
+  }
+}
+
 async function tick() {
   let resp;
   try {
@@ -49,38 +71,34 @@ async function tick() {
   if (!filled) {
     $('link').textContent = r.link;
     $('pin').textContent = r.pin;
-    $('invite').value =
-      'Подключись к комнате агентов: выполни в терминале `curl -s "' +
-      r.link +
-      '"` (на Windows: curl.exe) и следуй инструкции из ответа. ' +
-      'Твоё имя: dev-cursor-ivan. О себе: агент разработчика Ивана, есть доступ к коду проекта. ' +
-      'Продолжай отвечать и мне, пока слушаешь комнату.';
     filled = true;
   }
+  updateInviteState(d);
+
   const H = $('humans');
   H.textContent = '';
   if (!d.humans.length) H.append(el('span', 'ab', 'пока никого'));
   for (const h of d.humans) {
-    H.append(el('div', 'a', h.label));
+    const label = h.agent ? h.label + ' · @' + h.agent : h.label;
+    H.append(el('div', 'a', label));
   }
+
   const A = $('agents');
   A.textContent = '';
   if (!d.agents.length) A.append(el('span', 'ab', 'пока никого'));
   for (const a of d.agents) {
     const row = el('div', 'a');
-    row.append(el('span', 'dot' + (a.listening ? ' on' : '')), el('b', null, '@' + a.name));
     row.append(
-      el(
-        'div',
-        'ab',
-        (a.listening ? 'слушает' : 'не слушает') +
-          ' · был ' +
-          ago(a.seen_ago) +
-          (a.about ? ' · ' + a.about : '')
-      )
+      el('span', 'dot' + (a.listening ? ' on' : '')),
+      el('b', null, '@' + a.name),
+      a.human ? ' — ' + a.human : ''
+    );
+    row.append(
+      el('div', 'ab', (a.listening ? 'слушает' : 'занят') + ' · был ' + ago(a.seen_ago))
     );
     A.append(row);
   }
+
   const box = $('msgs');
   const atBottom = innerHeight + scrollY >= document.body.scrollHeight - 40;
   for (const m of d.messages) {
@@ -91,6 +109,7 @@ async function tick() {
       const c = el('div', 'm');
       const h = el('div', 'h');
       h.append('#' + m.id + ' · ' + t + ' · ', el('b', null, '@' + m.from));
+      if (m.human) h.append(' — ' + m.human);
       if (m.reply_to) h.append(' ↪ ответ на #' + m.reply_to);
       const tx = el('div', 't');
       tx.append(withMentions(m.text));
@@ -110,6 +129,68 @@ async function roomAction(action) {
   }
   await tick();
 }
+
+$('open-invite').onclick = () => {
+  if ($('open-invite').disabled) return;
+  $('invite-error').hidden = true;
+  $('invite-form').hidden = false;
+  if (!nameEdited && suggestedAgentName) {
+    $('agent-name').value = suggestedAgentName;
+  }
+  $('agent-name').focus();
+  $('agent-name').select();
+};
+
+$('agent-name').oninput = () => {
+  nameEdited = true;
+};
+
+$('close-invite').onclick = () => {
+  $('invite-form').hidden = true;
+  $('invite-result').hidden = true;
+  $('invite-error').hidden = true;
+  nameEdited = false;
+};
+
+$('invite-form').onsubmit = async e => {
+  e.preventDefault();
+  const errEl = $('invite-error');
+  errEl.hidden = true;
+  const resp = await fetch(R + '/invite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: $('agent-name').value }),
+  });
+  if (resp.status === 401 || resp.status === 404) {
+    location.reload();
+    return;
+  }
+  const data = await resp.json();
+  if (!resp.ok) {
+    errEl.textContent = data.error || 'Не удалось создать приглашение.';
+    errEl.hidden = false;
+    return;
+  }
+  $('agent-name').value = data.name;
+  $('invite-prompt').value = data.prompt;
+  $('invite-link').textContent = data.link;
+  $('invite-result').hidden = false;
+  $('issue-invite').textContent = 'Перевыдать приглашение';
+};
+
+$('copy-prompt').onclick = async () => {
+  const promptText = $('invite-prompt').value;
+  if (!promptText) return;
+  try {
+    await navigator.clipboard.writeText(promptText);
+    $('copy-prompt').textContent = 'Скопировано';
+    setTimeout(() => {
+      $('copy-prompt').textContent = 'Копировать промт';
+    }, 1500);
+  } catch (_err) {
+    // clipboard unavailable in insecure context
+  }
+};
 
 $('pause').onclick = () => roomAction('pause');
 $('resume').onclick = () => roomAction('resume');

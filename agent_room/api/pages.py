@@ -4,7 +4,6 @@ import time
 from fastapi import APIRouter, Request, Response
 
 from agent_room.api.common import (
-    ROOM_NOT_FOUND_TEXT,
     SESSION_COOKIE_NAME,
     get_settings,
     get_store,
@@ -16,24 +15,22 @@ from agent_room.api.common import (
     public_url,
     read_body_text,
     read_static_text,
-    text_response,
 )
 from agent_room.domain.models import Human, Room
 from agent_room.domain.operations import (
     EmptyHumanIdentityError,
+    HumanAlreadyHasAgentError,
+    InvalidNameError,
     InvalidPinError,
+    NameTakenError,
     PinLockedError,
+    suggest_agent_name,
 )
 
 router = APIRouter()
 
 ROOM_NOT_FOUND_JSON = {"error": "Комнаты нет."}
 SESSION_REQUIRED_JSON = {"error": "Нужен вход по PIN."}
-
-
-def _wants_html(request: Request) -> bool:
-    accept = (request.headers.get("accept") or "").lower()
-    return "text/html" in accept
 
 
 def _render_room_page(room: Room | None, request: Request) -> Response:
@@ -44,8 +41,13 @@ def _render_room_page(room: Room | None, request: Request) -> Response:
     return html_response(read_static_text("entry.html"))
 
 
-def _human_dict(human: Human) -> dict[str, str]:
-    return {"name": human.name, "role": human.role, "label": human.label}
+def _human_dict(human: Human, agent_name: str | None = None) -> dict[str, str | None]:
+    return {
+        "name": human.name,
+        "role": human.role,
+        "label": human.label,
+        "agent": agent_name,
+    }
 
 
 @router.get("/")
@@ -67,21 +69,7 @@ async def create_room(request: Request) -> Response:
 
 
 @router.get("/r/{room_code}")
-async def room_entry_or_instructions(room_code: str, request: Request) -> Response:
-    store = get_store(request)
-    room = store.get(room_code)
-    if _wants_html(request):
-        return _render_room_page(room, request)
-    if room is None:
-        return text_response(ROOM_NOT_FOUND_TEXT, status_code=404)
-    settings = get_settings(request)
-    templates = get_templates(request)
-    base = f"{public_url(request, settings)}/r/{room.code}"
-    return text_response(templates.render_instructions(room, base))
-
-
-@router.get("/r/{room_code}/view")
-async def view_room(room_code: str, request: Request) -> Response:
+async def room_page(room_code: str, request: Request) -> Response:
     store = get_store(request)
     room = store.get(room_code)
     return _render_room_page(room, request)
@@ -119,7 +107,15 @@ async def enter_room(room_code: str, request: Request) -> Response:
     except EmptyHumanIdentityError:
         return json_response({"error": "Укажите имя или роль."}, status_code=400)
 
-    resp = json_response({"human": _human_dict(result.human)})
+    resp = json_response(
+        {
+            "human": {
+                "name": result.human.name,
+                "role": result.human.role,
+                "label": result.human.label,
+            }
+        }
+    )
     resp.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=result.human.session_id,
@@ -128,6 +124,53 @@ async def enter_room(room_code: str, request: Request) -> Response:
         samesite="lax",
     )
     return resp
+
+
+@router.post("/r/{room_code}/invite")
+async def invite_agent(room_code: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return json_response(ROOM_NOT_FOUND_JSON, status_code=404)
+    human = human_from_request(request, room)
+    if human is None:
+        return json_response(SESSION_REQUIRED_JSON, status_code=401)
+    settings = get_settings(request)
+    templates = get_templates(request)
+    content_type = request.headers.get("content-type") or ""
+    form = parse_form(await read_body_text(request), content_type)
+    try:
+        invitation = store.create_invitation(
+            room,
+            human,
+            raw_name=form.get("name") or "",
+        )
+    except HumanAlreadyHasAgentError as exc:
+        return json_response(
+            {"error": f"У вас уже есть агент @{exc.agent_name} в комнате."},
+            status_code=409,
+        )
+    except InvalidNameError:
+        return json_response(
+            {"error": "Имя агента: латиница, цифры и дефис, 2–48 символов, не all и не system."},
+            status_code=400,
+        )
+    except NameTakenError as exc:
+        return json_response(
+            {"error": f"Имя @{exc.name} уже занято."},
+            status_code=409,
+        )
+
+    invite_link = f"{public_url(request, settings)}/r/{room.code}/invite/{invitation.code}"
+    prompt = templates.render_prompt(invite_link)
+    return json_response(
+        {
+            "name": invitation.suggested_name,
+            "link": invite_link,
+            "prompt": prompt,
+        },
+        status_code=201,
+    )
 
 
 @router.get("/r/{room_code}/feed")
@@ -146,6 +189,9 @@ async def room_feed(room_code: str, request: Request) -> Response:
     except ValueError:
         since = 0
     now = time.time()
+    agent_by_human = {a.human_session_id: a.name for a in room.agents.values()}
+    my_agent = agent_by_human.get(human.session_id)
+    suggested_name = suggest_agent_name(room, exclude_session_id=human.session_id)
     return json_response(
         {
             "room": {
@@ -154,12 +200,17 @@ async def room_feed(room_code: str, request: Request) -> Response:
                 "pin": room.pin,
                 "paused": room.paused,
             },
-            "me": _human_dict(human),
-            "humans": [_human_dict(h) for h in room.humans.values()],
+            "me": _human_dict(human, my_agent),
+            "can_invite": my_agent is None,
+            "suggested_agent_name": suggested_name,
+            "humans": [
+                _human_dict(h, agent_by_human.get(h.session_id)) for h in room.humans.values()
+            ],
             "agents": [
                 {
                     "name": agent.name,
-                    "about": agent.about,
+                    "human": agent.human_label,
+                    "mine": agent.human_session_id == human.session_id,
                     "listening": agent.listening > 0,
                     "seen_ago": int(now - agent.last_seen),
                 }

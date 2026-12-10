@@ -3,9 +3,41 @@ import time
 from dataclasses import dataclass, field
 from typing import Self
 
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,47}$")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 MENTION_RE = re.compile(r"(?<![\w@])@([a-z0-9][a-z0-9_-]{1,47})", re.IGNORECASE)
 RESERVED_NAMES = frozenset({"all", "system"})
+ANIMAL_NAMES: tuple[str, ...] = (
+    "fox",
+    "owl",
+    "wolf",
+    "lynx",
+    "bear",
+    "hawk",
+    "deer",
+    "hare",
+    "seal",
+    "otter",
+    "badger",
+    "falcon",
+    "raven",
+    "panda",
+    "koala",
+    "tiger",
+    "zebra",
+    "bison",
+    "moose",
+    "crane",
+    "heron",
+    "gecko",
+    "lemur",
+    "stork",
+    "whale",
+    "shark",
+    "eagle",
+    "robin",
+    "viper",
+    "cobra",
+)
 
 
 @dataclass
@@ -23,10 +55,21 @@ class Human:
 
 
 @dataclass
+class Invitation:
+    code: str
+    human_session_id: str
+    suggested_name: str
+    created: float
+    status: str = "active"
+    agent_name: str | None = None
+
+
+@dataclass
 class Agent:
     name: str
     token: str
-    about: str
+    human_session_id: str
+    human_label: str
     joined: float
     last_seen: float
     cursor: int = 0
@@ -43,12 +86,14 @@ class Message:
     text: str
     mentions: list[str]
     reply_to: int | None = None
+    author_human: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
             "id": self.id,
             "ts": self.ts,
             "from": self.author,
+            "human": self.author_human,
             "kind": self.kind,
             "text": self.text,
             "mentions": list(self.mentions),
@@ -69,6 +114,7 @@ class Message:
             text=str(data.get("text", "")),
             mentions=[str(m) for m in raw_mentions] if isinstance(raw_mentions, list) else [],
             reply_to=int(raw_reply_to) if isinstance(raw_reply_to, int) else None,
+            author_human=str(data.get("human", "")),
         )
 
 
@@ -81,11 +127,26 @@ class Room:
     humans: dict[str, Human] = field(default_factory=dict)
     agents: dict[str, Agent] = field(default_factory=dict)
     by_token: dict[str, str] = field(default_factory=dict)
+    invitations: dict[str, Invitation] = field(default_factory=dict)
+    used_agent_names: set[str] = field(default_factory=set)
     paused: bool = False
     failed_pin_attempts: int = 0
     pin_locked_until: float = 0.0
 
 
-def new_agent(name: str, token: str, about: str, ts: float | None = None) -> Agent:
+def new_agent(
+    name: str,
+    token: str,
+    human_session_id: str,
+    human_label: str,
+    ts: float | None = None,
+) -> Agent:
     now = ts if ts is not None else time.time()
-    return Agent(name=name, token=token, about=about, joined=now, last_seen=now)
+    return Agent(
+        name=name,
+        token=token,
+        human_session_id=human_session_id,
+        human_label=human_label,
+        joined=now,
+        last_seen=now,
+    )

@@ -32,13 +32,24 @@ header h1 {
   background: #fbe3e3;
   color: #8a1f1f;
 }
-header button {
-  margin-left: 8px;
-  padding: 4px 10px;
+header button,
+.card button {
+  padding: 5px 10px;
   border: 1px solid #bbb;
   border-radius: 6px;
   background: #fff;
   cursor: pointer;
+  font-size: 13px;
+}
+header button {
+  margin-left: 8px;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button.secondary {
+  color: #555;
 }
 main {
   display: flex;
@@ -130,10 +141,41 @@ aside {
 .ab {
   color: #666;
   font-size: 13px;
+  margin-top: 4px;
+}
+#invite-form {
+  margin-top: 8px;
+}
+#invite-form label {
+  display: block;
+  font-size: 13px;
+  color: #444;
+  margin-bottom: 4px;
+}
+#invite-form input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  font: 14px ui-monospace, monospace;
+}
+.invite-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.error {
+  color: #8a1f1f;
+  background: #fbe3e3;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 13px;
+  margin-top: 6px;
 }
 textarea {
   width: 100%;
-  height: 120px;
+  height: 92px;
+  margin-top: 4px;
   font: 13px/1.4 ui-monospace, monospace;
   border: 1px solid #ccc;
   border-radius: 6px;

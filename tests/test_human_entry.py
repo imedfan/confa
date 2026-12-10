@@ -4,7 +4,7 @@ import time
 import httpx
 from fastapi.testclient import TestClient
 
-from tests.conftest import TOKEN_RE, create_room_json, enter_human
+from tests.conftest import TOKEN_RE, create_room_json, enter_human, invite_path_from_url
 
 HTML_HEADERS = {"Accept": "text/html,application/xhtml+xml"}
 
@@ -27,10 +27,6 @@ def test_enter_with_pin_sets_cookie_and_refresh_skips_pin(make_app) -> None:
         assert "/static/entry.js" in before_page.text
         assert "/static/view.js" not in before_page.text
 
-        before_view = client.get(f"/r/{code}/view")
-        assert before_view.status_code == 200
-        assert 'name="pin"' in before_view.text
-
         resp = enter_human(client, code, pin, name="Артём", role="бэк")
         assert resp.status_code == 200
         assert resp.json() == {
@@ -47,11 +43,6 @@ def test_enter_with_pin_sets_cookie_and_refresh_skips_pin(make_app) -> None:
         assert "text/html" in refreshed.headers["content-type"]
         assert "/static/view.js" in refreshed.text
         assert 'name="pin"' not in refreshed.text
-
-        refreshed_view = client.get(f"/r/{code}/view")
-        assert refreshed_view.status_code == 200
-        assert "/static/view.js" in refreshed_view.text
-        assert 'name="pin"' not in refreshed_view.text
 
         with TestClient(app) as second_client:
             form_resp = second_client.post(
@@ -178,6 +169,7 @@ def test_feed_and_actions_rejected_without_valid_room_session(make_app) -> None:
         assert client.get(f"/r/{r1['code']}/feed").status_code == 401
         assert client.post(f"/r/{r1['code']}/pause").status_code == 401
         assert client.post(f"/r/{r1['code']}/resume").status_code == 401
+        assert client.post(f"/r/{r1['code']}/invite", json={}).status_code == 401
 
         entered = enter_human(client, r1["code"], r1["pin"], name="Артём", role="бэк")
         assert entered.status_code == 200
@@ -189,16 +181,19 @@ def test_feed_and_actions_rejected_without_valid_room_session(make_app) -> None:
         assert client.get(f"/r/{r2['code']}/feed").status_code == 401
         assert client.post(f"/r/{r2['code']}/pause").status_code == 401
         assert client.post(f"/r/{r2['code']}/resume").status_code == 401
+        assert client.post(f"/r/{r2['code']}/invite", json={}).status_code == 401
 
     with TestClient(app, cookies={"room_session": r1_cookie}) as foreign:
         assert foreign.get(f"/r/{r2['code']}/feed").status_code == 401
         assert foreign.post(f"/r/{r2['code']}/pause").status_code == 401
         assert foreign.post(f"/r/{r2['code']}/resume").status_code == 401
+        assert foreign.post(f"/r/{r2['code']}/invite", json={}).status_code == 401
 
     with TestClient(app, cookies={"room_session": "forged-session"}) as forged:
         assert forged.get(f"/r/{r1['code']}/feed").status_code == 401
         assert forged.post(f"/r/{r1['code']}/pause").status_code == 401
         assert forged.post(f"/r/{r1['code']}/resume").status_code == 401
+        assert forged.post(f"/r/{r1['code']}/invite", json={}).status_code == 401
         page = forged.get(f"/r/{r1['code']}", headers=HTML_HEADERS)
         assert page.status_code == 200
         assert 'name="pin"' in page.text
@@ -214,14 +209,19 @@ def test_human_entry_in_history_without_all_does_not_wake_agent(make_app) -> Non
             code = created["code"]
             pin = created["pin"]
 
-            join_resp = await client.post(f"/r/{code}/join", data={"name": "alice"})
+            assert (
+                await client.post(
+                    f"/r/{code}/enter",
+                    json={"pin": pin, "name": "Артём", "role": "бэк"},
+                )
+            ).status_code == 200
+            inv_resp = await client.post(f"/r/{code}/invite", json={"name": "alice"})
+            assert inv_resp.status_code == 201
+            join_resp = await client.post(invite_path_from_url(inv_resp.json()["link"]))
             assert join_resp.status_code == 200
             match = TOKEN_RE.search(join_resp.text)
             assert match is not None
             auth = {"Authorization": f"Bearer {match.group(1)}"}
-
-            # Advance cursor past agent join
-            await client.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth)
 
             started = time.monotonic()
             wait_task = asyncio.create_task(
@@ -247,7 +247,7 @@ def test_human_entry_in_history_without_all_does_not_wake_agent(make_app) -> Non
             assert wait_resp.json() == {"messages": []}
             assert elapsed >= 0.2
 
-            history = (await client.get(f"/r/{code}/history")).json()["messages"]
+            history = (await client.get(f"/r/{code}/history", headers=auth)).json()["messages"]
             olga_msgs = [m for m in history if "Ольга (фронт)" in m["text"]]
             assert len(olga_msgs) == 1
             assert olga_msgs[0]["kind"] == "system"

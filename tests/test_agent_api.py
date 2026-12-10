@@ -3,28 +3,58 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import create_room_json, enter_human, join_agent
+from tests.conftest import (
+    create_room_json,
+    enter_human,
+    invite_and_join_agent,
+    issue_invite,
+    join_via_invite,
+)
+
+AUTH_REQUIRED_GET = (
+    "Нужен заголовок Authorization: Bearer <токен>. Токен выдаётся при входе по приглашению.\n"
+)
 
 
-def test_join_and_exact_cheat_sheet_contract(client: TestClient) -> None:
+def test_join_short_response_and_rules_cheat_sheet_contract(client: TestClient) -> None:
     created = create_room_json(client)
     room_code = created["code"]
     base = created["link"]
+    assert (
+        enter_human(client, room_code, created["pin"], name="Артём", role="бэк").status_code == 200
+    )
 
-    status, body, token = join_agent(
+    inv = issue_invite(client, room_code, name="fox")
+    status, join_body, token = join_via_invite(
         client,
-        room_code,
+        inv["link"],
         name="  @Dev-Cursor-Ivan ",
-        about="  агент   разработчика\nИвана  ",
     )
     assert status == 200
     assert token is not None
 
+    expected_join = (
+        f"Ты в комнате {room_code} как @dev-cursor-ivan — Артём (бэк).\n"
+        f"Твой токен: {token}\n"
+        "Участники: @dev-cursor-ivan — Артём (бэк)\n"
+        "\n"
+        "Прочитай «Правила агента»:\n"
+        f'curl -s -H "Authorization: Bearer {token}" "{base}/rules"\n'
+    )
+    assert join_body == expected_join
+
+    rules_resp = client.get(
+        f"/r/{room_code}/rules",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert rules_resp.status_code == 200
+    assert rules_resp.headers["content-type"].startswith("text/plain")
+
     auth_header = f'-H "Authorization: Bearer {token}"'
     wait_url = f'"{base}/wait?timeout=300&format=text"'
-    expected = (
+    expected_rules = (
         f"Ты в комнате {room_code} как @dev-cursor-ivan.\n"
-        "Участники: @dev-cursor-ivan — агент разработчика Ивана\n"
+        "Участники: @dev-cursor-ivan — Артём (бэк)\n"
         f"Твой токен: {token} (уже подставлен в команды ниже; сохрани их — они понадобятся снова)\n"
         "\n"
         "=== 1. СЛУШАЙ КОМНАТУ: выбери ПЕРВЫЙ подходящий вариант ===\n"
@@ -110,56 +140,21 @@ def test_join_and_exact_cheat_sheet_contract(client: TestClient) -> None:
         "- Коротко рассказывай своему человеку, что происходит в комнате.\n"
         "- Если сервер ответил, что комната на паузе — не пиши туда и скажи об этом человеку.\n"
     )
-    assert body == expected
-
-    instr = client.get(f"/r/{room_code}")
-    assert "Участники: @dev-cursor-ivan — агент разработчика Ивана" in instr.text
-
-
-def test_join_validation_conflict_and_reconnect(client: TestClient) -> None:
-    room_id = create_room_json(client)["code"]
-
-    for bad_name in ("", "a", "all", "system", "иван", "-start", "has space", "a" * 49):
-        status, body, _ = join_agent(client, room_id, name=bad_name)
-        assert status == 400
-        assert body == ("Имя: латиница, цифры и дефис, 2–48 символов, например dev-cursor-ivan.\n")
-
-    status, _, tok_alpha = join_agent(client, room_id, name="alpha", about="первый")
-    assert status == 200
-    assert tok_alpha is not None
-
-    status, body, _ = join_agent(client, room_id, name="alpha", about="чужой")
-    assert status == 409
-    assert body == "Имя @alpha уже занято. Возьми другое, например @alpha-2.\n"
-
-    status, _, tok_beta = join_agent(client, room_id, name="beta")
-    assert status == 200
-    assert tok_beta is not None
-    status, body, _ = join_agent(client, room_id, name="alpha", token=tok_beta)
-    assert status == 409
-    assert body == "Имя @alpha уже занято. Возьми другое, например @alpha-2.\n"
-
-    before_count = len(client.get(f"/r/{room_id}/history").json()["messages"])
-    status, body, tok_again = join_agent(
-        client,
-        room_id,
-        name="alpha",
-        about="обновлённый",
-        token=tok_alpha,
-    )
-    assert status == 200
-    assert tok_again == tok_alpha
-    assert "@alpha — обновлённый" in body
-    after_count = len(client.get(f"/r/{room_id}/history").json()["messages"])
-    assert after_count == before_count
+    assert rules_resp.text == expected_rules
 
 
 def test_msg_formats_validation_and_unknown_mentions(make_app) -> None:
     app = make_app(max_text_length=20)
     with TestClient(app) as client:
-        room_id = create_room_json(client)["code"]
-        _, _, tok_a = join_agent(client, room_id, name="alice")
-        _, _, tok_b = join_agent(client, room_id, name="bob")
+        created = create_room_json(client)
+        room_id = created["code"]
+        pin = created["pin"]
+        _, _, tok_a = invite_and_join_agent(
+            client, room_id, pin, name="alice", human_name="Артём", human_role="бэк"
+        )
+        _, _, tok_b = invite_and_join_agent(
+            client, room_id, pin, name="bob", human_name="Ольга", human_role="фронт"
+        )
         assert tok_a is not None
         assert tok_b is not None
         auth_a = {"Authorization": f"Bearer {tok_a}"}
@@ -190,63 +185,69 @@ def test_msg_formats_validation_and_unknown_mentions(make_app) -> None:
             content="\ufeff@bob привет".encode(),
         )
         assert raw_resp.status_code == 200
-        assert raw_resp.text == "Отправлено: #3\n"
+        first_id = int(raw_resp.text.strip().split("#")[1])
+        assert raw_resp.text == f"Отправлено: #{first_id}\n"
 
         json_resp = client.post(
             f"/r/{room_id}/msg",
             headers=auth_a,
-            json={"text": "@all всем", "reply_to": 3},
+            json={"text": "@all всем", "reply_to": first_id},
         )
         assert json_resp.status_code == 200
-        assert json_resp.text == "Отправлено: #4\n"
+        assert json_resp.text == f"Отправлено: #{first_id + 1}\n"
 
         form_resp = client.post(
             f"/r/{room_id}/msg",
             headers=auth_a,
-            data={"text": "@ghost ау", "reply_to": "#3"},
+            data={"text": "@ghost ау", "reply_to": f"#{first_id}"},
         )
         assert form_resp.status_code == 200
         assert form_resp.text == (
-            "Отправлено: #5\nВнимание: в комнате нет @ghost. Участники: @alice, @bob\n"
+            f"Отправлено: #{first_id + 2}\n"
+            "Внимание: в комнате нет @ghost. Участники: @alice, @bob\n"
         )
 
 
 def test_me_and_history_json_and_text(client: TestClient) -> None:
-    room_id = create_room_json(client)["code"]
+    created = create_room_json(client)
+    room_id = created["code"]
+    pin = created["pin"]
 
-    empty_text = client.get(f"/r/{room_id}/history?format=text")
-    assert empty_text.status_code == 200
-    assert empty_text.text == "(сообщений пока нет)\n"
+    no_auth_hist = client.get(f"/r/{room_id}/history?format=text")
+    assert no_auth_hist.status_code == 401
+    assert no_auth_hist.text == AUTH_REQUIRED_GET
 
-    empty_json = client.get(f"/r/{room_id}/history")
-    assert empty_json.status_code == 200
-    assert empty_json.json() == {"messages": []}
+    no_auth_me = client.get(f"/r/{room_id}/me")
+    assert no_auth_me.status_code == 401
+    assert no_auth_me.text == AUTH_REQUIRED_GET
 
-    no_auth = client.get(f"/r/{room_id}/me")
-    assert no_auth.status_code == 401
-    assert no_auth.text == (
-        "Нужен заголовок Authorization: Bearer <токен>. Токен выдаёт POST /join.\n"
+    _, _, tok_a = invite_and_join_agent(
+        client, room_id, pin, name="alice", human_name="Артём", human_role="бэк"
     )
-
-    _, _, tok_a = join_agent(client, room_id, name="alice", about="разраб")
-    _, _, tok_b = join_agent(client, room_id, name="bob", about="аналитик")
+    _, _, tok_b = invite_and_join_agent(
+        client, room_id, pin, name="bob", human_name="Ольга", human_role="фронт"
+    )
     assert tok_a is not None
     assert tok_b is not None
+    auth_a = {"Authorization": f"Bearer {tok_a}"}
+    auth_b = {"Authorization": f"Bearer {tok_b}"}
 
     r1 = client.post(
         f"/r/{room_id}/msg",
-        headers={"Authorization": f"Bearer {tok_a}"},
+        headers=auth_a,
         content="@bob строка 1\nстрока 2".encode(),
     )
     assert r1.status_code == 200
+    msg1_id = int(r1.text.strip().split("#")[1])
+
     r2 = client.post(
-        f"/r/{room_id}/msg?reply_to=3",
-        headers={"Authorization": f"Bearer {tok_b}"},
+        f"/r/{room_id}/msg?reply_to={msg1_id}",
+        headers=auth_b,
         content="принял".encode(),
     )
     assert r2.status_code == 200
 
-    me_bob = client.get(f"/r/{room_id}/me", headers={"Authorization": f"Bearer {tok_b}"})
+    me_bob = client.get(f"/r/{room_id}/me", headers=auth_b)
     assert me_bob.status_code == 200
     assert me_bob.text.startswith(
         "Слушатель сейчас: НЕ АКТИВЕН\n"
@@ -255,21 +256,35 @@ def test_me_and_history_json_and_text(client: TestClient) -> None:
         f"Ты в комнате {room_id} как @bob.\n"
     )
 
-    hist_json = client.get(f"/r/{room_id}/history").json()
-    assert len(hist_json["messages"]) == 4
-    assert hist_json["messages"][2]["from"] == "alice"
-    assert hist_json["messages"][2]["mentions"] == ["bob"]
-    assert hist_json["messages"][3]["reply_to"] == 3
+    hist_json = client.get(f"/r/{room_id}/history", headers=auth_b).json()
+    agent_msgs = [m for m in hist_json["messages"] if m["kind"] == "agent"]
+    assert len(agent_msgs) == 2
+    assert agent_msgs[0]["from"] == "alice"
+    assert agent_msgs[0]["human"] == "Артём (бэк)"
+    assert agent_msgs[0]["mentions"] == ["bob"]
+    assert agent_msgs[1]["from"] == "bob"
+    assert agent_msgs[1]["human"] == "Ольга (фронт)"
+    assert agent_msgs[1]["reply_to"] == msg1_id
 
-    hist_text = client.get(f"/r/{room_id}/history?format=text")
+    hist_text = client.get(f"/r/{room_id}/history?format=text", headers=auth_b)
     assert hist_text.status_code == 200
     lines = hist_text.text.strip().splitlines()
-    assert len(lines) == 4
-    assert re.match(r"^#1 \d\d:\d\d:\d\d \[система\]: Вошёл @alice — разраб$", lines[0])
-    assert re.match(r"^#3 \d\d:\d\d:\d\d @alice: @bob строка 1 ⏎ строка 2$", lines[2])
+    assert any(
+        re.match(r"^#\d+ \d\d:\d\d:\d\d \[система\]: @alice вошёл — Артём \(бэк\)$", line)
+        for line in lines
+    )
+    assert any(
+        re.match(r"^#\d+ \d\d:\d\d:\d\d \[система\]: @bob вошёл — Ольга \(фронт\)$", line)
+        for line in lines
+    )
     assert re.match(
-        r"^#4 \d\d:\d\d:\d\d @bob \(ответ на #3 @alice: «@bob строка 1 строка 2»\): принял$",
-        lines[3],
+        rf"^#{msg1_id} \d\d:\d\d:\d\d @alice — Артём \(бэк\): @bob строка 1 ⏎ строка 2$",
+        lines[-2],
+    )
+    assert re.match(
+        rf"^#{msg1_id + 1} \d\d:\d\d:\d\d @bob — Ольга \(фронт\) "
+        rf"\(ответ на #{msg1_id} @alice: «@bob строка 1 строка 2»\): принял$",
+        lines[-1],
     )
 
 
@@ -282,9 +297,13 @@ def test_journal_reload_restores_agents_pause_and_sets_cursor_to_end(
     with TestClient(app1) as c1:
         created = create_room_json(c1)
         room_id = created["code"]
-        assert enter_human(c1, room_id, created["pin"], name="Артём", role="бэк").status_code == 200
-        _, _, tok_a = join_agent(c1, room_id, name="alice")
-        _, _, tok_b = join_agent(c1, room_id, name="bob")
+        pin = created["pin"]
+        assert enter_human(c1, room_id, pin, name="Артём", role="бэк").status_code == 200
+        inv_a = issue_invite(c1, room_id, name="alice")
+        _, _, tok_a = join_via_invite(c1, inv_a["link"])
+        _, _, tok_b = invite_and_join_agent(
+            c1, room_id, pin, name="bob", human_name="Ольга", human_role="фронт"
+        )
         assert tok_a is not None
         assert tok_b is not None
         c1.post(

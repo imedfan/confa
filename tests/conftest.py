@@ -36,6 +36,10 @@ def client(app):
         yield test_client
 
 
+def invite_path_from_url(url: str) -> str:
+    return re.sub(r"^https?://[^/]+", "", url)
+
+
 def create_room_json(client: TestClient) -> dict:
     resp = client.post("/rooms", json={})
     assert resp.status_code == 201
@@ -55,19 +59,40 @@ def enter_human(
     )
 
 
-def join_agent(
+def issue_invite(client: TestClient, code: str, name: str = "") -> dict:
+    payload = {"name": name} if name else {}
+    resp = client.post(f"/r/{code}/invite", json=payload)
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def join_via_invite(
     client: TestClient,
-    room_id: str,
-    name: str,
-    about: str = "",
+    invite_link: str,
+    name: str | None = None,
     token: str | None = None,
 ) -> tuple[int, str, str | None]:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    resp = client.post(
-        f"/r/{room_id}/join",
-        data={"name": name, "about": about},
-        headers=headers,
-    )
+    path = invite_path_from_url(invite_link)
+    if name is None:
+        resp = client.post(path, headers=headers)
+    else:
+        resp = client.post(path, data={"name": name}, headers=headers)
     match = TOKEN_RE.search(resp.text)
     extracted = match.group(1) if match else None
     return resp.status_code, resp.text, extracted
+
+
+def invite_and_join_agent(
+    client: TestClient,
+    code: str,
+    pin: str,
+    name: str = "",
+    human_name: str = "Артём",
+    human_role: str = "бэк",
+) -> tuple[int, str, str | None]:
+    with TestClient(client.app) as helper:
+        enter_resp = enter_human(helper, code, pin, name=human_name, role=human_role)
+        assert enter_resp.status_code == 200
+        inv = issue_invite(helper, code, name=name)
+        return join_via_invite(helper, inv["link"])

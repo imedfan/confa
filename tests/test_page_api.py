@@ -3,7 +3,14 @@ import asyncio
 import httpx
 from fastapi.testclient import TestClient
 
-from tests.conftest import TOKEN_RE, create_room_json, enter_human, join_agent
+from tests.conftest import (
+    TOKEN_RE,
+    create_room_json,
+    enter_human,
+    invite_path_from_url,
+    issue_invite,
+    join_via_invite,
+)
 
 PAUSE_TEXT = "Комната на паузе: не пишите сюда, пока не продолжат"
 RESUME_TEXT = (
@@ -17,7 +24,8 @@ def test_feed_since_and_room_state(client: TestClient) -> None:
     room_code = created["code"]
     pin = created["pin"]
     assert enter_human(client, room_code, pin, name="Артём", role="бэк").status_code == 200
-    _, _, tok_a = join_agent(client, room_code, name="alice", about="разраб")
+    inv = issue_invite(client, room_code, name="alice")
+    _, _, tok_a = join_via_invite(client, inv["link"])
     assert tok_a is not None
 
     client.post(
@@ -40,11 +48,20 @@ def test_feed_since_and_room_state(client: TestClient) -> None:
         "pin": pin,
         "paused": False,
     }
-    assert data["me"] == {"name": "Артём", "role": "бэк", "label": "Артём (бэк)"}
-    assert data["humans"] == [{"name": "Артём", "role": "бэк", "label": "Артём (бэк)"}]
+    assert data["me"] == {
+        "name": "Артём",
+        "role": "бэк",
+        "label": "Артём (бэк)",
+        "agent": "alice",
+    }
+    assert data["can_invite"] is False
+    assert data["humans"] == [
+        {"name": "Артём", "role": "бэк", "label": "Артём (бэк)", "agent": "alice"}
+    ]
     assert len(data["agents"]) == 1
     assert data["agents"][0]["name"] == "alice"
-    assert data["agents"][0]["about"] == "разраб"
+    assert data["agents"][0]["human"] == "Артём (бэк)"
+    assert data["agents"][0]["mine"] is True
     assert data["agents"][0]["listening"] is False
     assert isinstance(data["agents"][0]["seen_ago"], int)
     assert [m["id"] for m in data["messages"]] == [1, 2, 3, 4]
@@ -66,7 +83,8 @@ def test_pause_and_resume_by_any_human_block_with_423_and_announce_with_all(make
         assert enter_human(human_one, room_code, pin, name="Артём", role="бэк").status_code == 200
         assert enter_human(human_two, room_code, pin, name="Ольга", role="фронт").status_code == 200
 
-        _, _, tok_a = join_agent(human_one, room_code, name="alice")
+        inv = issue_invite(human_one, room_code, name="alice")
+        _, _, tok_a = join_via_invite(human_one, inv["link"])
         assert tok_a is not None
         headers = {"Authorization": f"Bearer {tok_a}"}
 
@@ -74,12 +92,14 @@ def test_pause_and_resume_by_any_human_block_with_423_and_announce_with_all(make
         assert pause_resp.status_code == 200
         assert pause_resp.json() == {"paused": True}
 
-        msgs_after_first_pause = len(human_one.get(f"/r/{room_code}/history").json()["messages"])
+        msgs_after_first_pause = len(
+            human_one.get(f"/r/{room_code}/history", headers=headers).json()["messages"]
+        )
         pause_again = human_two.post(f"/r/{room_code}/pause")
         assert pause_again.status_code == 200
         assert pause_again.json() == {"paused": True}
         assert (
-            len(human_one.get(f"/r/{room_code}/history").json()["messages"])
+            len(human_one.get(f"/r/{room_code}/history", headers=headers).json()["messages"])
             == msgs_after_first_pause
         )
 
@@ -100,7 +120,7 @@ def test_pause_and_resume_by_any_human_block_with_423_and_announce_with_all(make
         ok = human_one.post(f"/r/{room_code}/msg", headers=headers, content="снова можно".encode())
         assert ok.status_code == 200
 
-        history = human_one.get(f"/r/{room_code}/history").json()["messages"]
+        history = human_one.get(f"/r/{room_code}/history", headers=headers).json()["messages"]
         system_msgs = [m for m in history if m["kind"] == "system"]
         assert any(m["text"] == PAUSE_TEXT and m["mentions"] == ["all"] for m in system_msgs)
         assert any(m["text"] == RESUME_TEXT and m["mentions"] == ["all"] for m in system_msgs)
@@ -121,12 +141,13 @@ def test_pause_and_resume_wake_waiting_agent_via_all(make_app) -> None:
             )
             assert enter_resp.status_code == 200
 
-            join_resp = await client.post(f"/r/{code}/join", data={"name": "alice"})
+            inv_resp = await client.post(f"/r/{code}/invite", json={"name": "alice"})
+            assert inv_resp.status_code == 201
+            join_resp = await client.post(invite_path_from_url(inv_resp.json()["link"]))
             assert join_resp.status_code == 200
             match = TOKEN_RE.search(join_resp.text)
             assert match is not None
             auth = {"Authorization": f"Bearer {match.group(1)}"}
-            await client.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth)
 
             wait_pause = asyncio.create_task(
                 client.get(f"/r/{code}/wait?timeout=2&settle=0", headers=auth)
@@ -155,7 +176,8 @@ def test_no_auto_pause_regardless_of_agent_message_count(client: TestClient) -> 
     assert (
         enter_human(client, room_code, created["pin"], name="Артём", role="бэк").status_code == 200
     )
-    _, _, tok_a = join_agent(client, room_code, name="alice")
+    inv = issue_invite(client, room_code, name="alice")
+    _, _, tok_a = join_via_invite(client, inv["link"])
     assert tok_a is not None
     headers = {"Authorization": f"Bearer {tok_a}"}
 

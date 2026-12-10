@@ -8,7 +8,6 @@ class Settings:
     public_url: str = ""
     data_dir: str = "room-data"
     max_text_length: int = 8000
-    max_about_length: int = 300
     max_human_name_length: int = 60
     max_human_role_length: int = 60
     pin_max_attempts: int = 5

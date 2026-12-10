@@ -4,10 +4,12 @@ from dataclasses import dataclass
 
 from agent_room.domain.delivery import extract_mentions, unknown_mentions
 from agent_room.domain.models import (
+    ANIMAL_NAMES,
     NAME_RE,
     RESERVED_NAMES,
     Agent,
     Human,
+    Invitation,
     Message,
     Room,
     new_agent,
@@ -26,6 +28,40 @@ class NameTakenError(DomainError):
     def __init__(self, name: str) -> None:
         super().__init__(name)
         self.name = name
+
+
+class HumanAlreadyHasAgentError(DomainError):
+    def __init__(self, agent_name: str) -> None:
+        super().__init__(agent_name)
+        self.agent_name = agent_name
+
+
+class InvitationNotFoundError(DomainError):
+    pass
+
+
+class InvitationReplacedError(DomainError):
+    pass
+
+
+class InvitationUsedError(DomainError):
+    pass
+
+
+class InvitationHumanMissingError(DomainError):
+    pass
+
+
+class ForeignInvitationError(DomainError):
+    def __init__(self, agent_name: str) -> None:
+        super().__init__(agent_name)
+        self.agent_name = agent_name
+
+
+class CannotRenameAgentError(DomainError):
+    def __init__(self, agent_name: str) -> None:
+        super().__init__(agent_name)
+        self.agent_name = agent_name
 
 
 class EmptyMessageError(DomainError):
@@ -92,6 +128,42 @@ def normalize_agent_name(raw_name: str) -> str:
     return raw_name.strip().lstrip("@").lower()
 
 
+def validate_agent_name(raw_name: str) -> str:
+    name = normalize_agent_name(raw_name)
+    if not NAME_RE.match(name) or name in RESERVED_NAMES:
+        raise InvalidNameError
+    return name
+
+
+def agent_of_human(room: Room, human_session_id: str) -> Agent | None:
+    for agent in room.agents.values():
+        if agent.human_session_id == human_session_id:
+            return agent
+    return None
+
+
+def suggest_agent_name(room: Room, exclude_session_id: str | None = None) -> str:
+    occupied = room.used_agent_names | set(room.agents)
+    pending = {
+        inv.suggested_name
+        for inv in room.invitations.values()
+        if inv.status == "active" and inv.human_session_id != exclude_session_id
+    }
+    for animal in ANIMAL_NAMES:
+        if animal not in occupied and animal not in pending:
+            return animal
+    for animal in ANIMAL_NAMES:
+        if animal not in occupied:
+            return animal
+    suffix = 2
+    while True:
+        for animal in ANIMAL_NAMES:
+            candidate = f"{animal}-{suffix}"
+            if candidate not in occupied:
+                return candidate
+        suffix += 1
+
+
 def append_message(
     room: Room,
     author: str,
@@ -100,6 +172,7 @@ def append_message(
     reply_to: int | None = None,
     mentions: list[str] | None = None,
     ts: float | None = None,
+    author_human: str = "",
 ) -> Message:
     resolved_mentions = extract_mentions(text) if mentions is None else list(mentions)
     msg = Message(
@@ -110,6 +183,7 @@ def append_message(
         text=text,
         mentions=resolved_mentions,
         reply_to=reply_to,
+        author_human=author_human,
     )
     room.messages.append(msg)
     return msg
@@ -164,33 +238,109 @@ def enter_human(
     return EnterHumanResult(human=human, system_message=sys_msg)
 
 
-def join_agent(
+def create_invitation(
     room: Room,
-    raw_name: str,
-    raw_about: str,
-    max_about_length: int,
+    human: Human,
+    raw_name: str = "",
+    ts: float | None = None,
+) -> Invitation:
+    existing_agent = agent_of_human(room, human.session_id)
+    if existing_agent is not None:
+        raise HumanAlreadyHasAgentError(existing_agent.name)
+
+    if raw_name.strip():
+        suggested_name = validate_agent_name(raw_name)
+        if suggested_name in room.agents or suggested_name in room.used_agent_names:
+            raise NameTakenError(suggested_name)
+    else:
+        suggested_name = suggest_agent_name(room, exclude_session_id=human.session_id)
+
+    for inv in room.invitations.values():
+        if inv.human_session_id == human.session_id and inv.status == "active":
+            inv.status = "replaced"
+
+    now = ts if ts is not None else time.time()
+    invitation = Invitation(
+        code=secrets.token_urlsafe(18),
+        human_session_id=human.session_id,
+        suggested_name=suggested_name,
+        created=now,
+    )
+    room.invitations[invitation.code] = invitation
+    return invitation
+
+
+def inspect_invitation(room: Room, invite_code: str) -> tuple[Invitation, Human]:
+    inv = room.invitations.get(invite_code)
+    if inv is None:
+        raise InvitationNotFoundError
+    if inv.status == "replaced":
+        raise InvitationReplacedError
+    if inv.status == "used":
+        raise InvitationUsedError
+    human = room.humans.get(inv.human_session_id)
+    if human is None:
+        raise InvitationHumanMissingError
+    return inv, human
+
+
+def join_by_invitation(
+    room: Room,
+    invite_code: str,
+    raw_name: str = "",
     current_agent: Agent | None = None,
     ts: float | None = None,
 ) -> JoinResult:
-    name = normalize_agent_name(raw_name)
-    about = " ".join(raw_about.split())[:max_about_length]
-    if not NAME_RE.match(name) or name in RESERVED_NAMES:
-        raise InvalidNameError
+    inv = room.invitations.get(invite_code)
+    if inv is None:
+        raise InvitationNotFoundError
+    if inv.status == "replaced":
+        raise InvitationReplacedError
+    if inv.status == "used":
+        if current_agent is None:
+            raise InvitationUsedError
+        if current_agent.name != inv.agent_name:
+            raise ForeignInvitationError(current_agent.name)
+        if raw_name.strip() and normalize_agent_name(raw_name) != current_agent.name:
+            raise CannotRenameAgentError(current_agent.name)
+        return JoinResult(agent=current_agent, is_new=False, system_message=None)
 
-    existing = room.agents.get(name)
-    if existing is not None:
-        if current_agent is existing:
-            if about:
-                existing.about = about
-            return JoinResult(agent=existing, is_new=False, system_message=None)
+    if current_agent is not None:
+        raise CannotRenameAgentError(current_agent.name)
+
+    human = room.humans.get(inv.human_session_id)
+    if human is None:
+        raise InvitationHumanMissingError
+    existing_agent = agent_of_human(room, human.session_id)
+    if existing_agent is not None:
+        raise HumanAlreadyHasAgentError(existing_agent.name)
+
+    name = validate_agent_name(raw_name) if raw_name.strip() else inv.suggested_name
+    if name in room.agents or name in room.used_agent_names:
         raise NameTakenError(name)
 
     now = ts if ts is not None else time.time()
-    agent = new_agent(name, secrets.token_urlsafe(18), about, ts=now)
+    agent = new_agent(
+        name=name,
+        token=secrets.token_urlsafe(18),
+        human_session_id=human.session_id,
+        human_label=human.label,
+        ts=now,
+    )
     room.agents[name] = agent
     room.by_token[agent.token] = name
-    join_text = f"Вошёл @{name}" + (f" — {about}" if about else "")
-    sys_msg = append_message(room, "system", "system", join_text, mentions=[], ts=now)
+    room.used_agent_names.add(name)
+    inv.status = "used"
+    inv.agent_name = name
+    sys_msg = append_message(
+        room,
+        "system",
+        "system",
+        f"@{name} вошёл — {human.label}",
+        mentions=["all"],
+        ts=now,
+    )
+    agent.cursor = len(room.messages)
     return JoinResult(agent=agent, is_new=True, system_message=sys_msg)
 
 
@@ -225,7 +375,15 @@ def post_agent_message(
 
     now = ts if ts is not None else time.time()
     agent.last_seen = now
-    msg = append_message(room, agent.name, "agent", text, reply_to=reply_to, ts=now)
+    msg = append_message(
+        room,
+        agent.name,
+        "agent",
+        text,
+        reply_to=reply_to,
+        ts=now,
+        author_human=agent.human_label,
+    )
     unknown = unknown_mentions(room, msg)
     return PostMessageResult(message=msg, unknown_mentions=unknown)
 
