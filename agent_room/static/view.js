@@ -1,8 +1,16 @@
 const R = location.pathname.replace(/\/$/, '');
-let since = 0;
-let filled = false;
+const WS_CLOSE_UNAUTHORIZED = 4401;
+const WS_CLOSE_ROOM_NOT_FOUND = 4404;
+
+let lastMessageId = 0;
+let hasSnapshot = false;
 let suggestedAgentName = '';
 let nameEdited = false;
+let currentAgents = [];
+let socket = null;
+let reconnectTimer = null;
+let reconnectDelay = 500;
+
 const $ = id => document.getElementById(id);
 
 function el(tag, cls, text) {
@@ -26,6 +34,11 @@ function withMentions(text) {
   return f;
 }
 
+function renderPauseState(paused) {
+  $('state').textContent = paused ? 'на паузе' : 'активна';
+  $('state').className = paused ? 'p' : '';
+}
+
 function updateInviteState(d) {
   suggestedAgentName = d.suggested_agent_name || '';
   const openBtn = $('open-invite');
@@ -47,43 +60,28 @@ function updateInviteState(d) {
   }
 }
 
-async function tick() {
-  let resp;
-  try {
-    resp = await fetch(R + '/feed?since=' + since);
-  } catch (_e) {
-    return;
-  }
-  if (resp.status === 401 || resp.status === 404) {
-    location.reload();
-    return;
-  }
-  if (!resp.ok) return;
-  const d = await resp.json();
-  const r = d.room;
-  document.title = r.code;
-  $('title').textContent = r.code;
-  $('state').textContent = r.paused ? 'на паузе' : 'активна';
-  $('state').className = r.paused ? 'p' : '';
-  if (!filled) {
-    $('link').textContent = r.link;
-    $('pin').textContent = r.pin;
-    filled = true;
-  }
-  updateInviteState(d);
-
+function renderHumans(humans) {
   const H = $('humans');
   H.textContent = '';
-  if (!d.humans.length) H.append(el('span', 'ab', 'пока никого'));
-  for (const h of d.humans) {
+  if (!humans.length) {
+    H.append(el('span', 'ab', 'пока никого'));
+    return;
+  }
+  for (const h of humans) {
     const label = h.agent ? h.label + ' · @' + h.agent : h.label;
     H.append(el('div', 'a', label));
   }
+}
 
+function renderAgents(agents) {
+  currentAgents = agents.map(a => ({ ...a }));
   const A = $('agents');
   A.textContent = '';
-  if (!d.agents.length) A.append(el('span', 'ab', 'пока никого'));
-  for (const a of d.agents) {
+  if (!currentAgents.length) {
+    A.append(el('span', 'ab', 'пока никого'));
+    return;
+  }
+  for (const a of currentAgents) {
     const row = el('div', 'a agent-row');
     const info = el('div', 'agent-info');
     const status = a.status || (a.listening ? 'слушает' : 'занят');
@@ -100,47 +98,142 @@ async function tick() {
     row.append(info, discBtn);
     A.append(row);
   }
+}
 
+function appendMessage(m) {
+  if (!m || m.id <= lastMessageId) return false;
   const box = $('msgs');
-  const atBottom = innerHeight + scrollY >= document.body.scrollHeight - 40;
-  for (const m of d.messages) {
-    const t = new Date(m.ts * 1000).toLocaleTimeString();
-    if (m.kind === 'system') {
-      box.append(el('div', 'm sys', '#' + m.id + ' ' + t + ' · ' + m.text));
-    } else {
-      const c = el('div', 'm');
-      const h = el('div', 'h');
-      h.append('#' + m.id + ' · ' + t + ' · ', el('b', null, '@' + m.from));
-      if (m.human) h.append(' — ' + m.human);
-      if (m.reply_to) h.append(' ↪ ответ на #' + m.reply_to);
-      const tx = el('div', 't');
-      tx.append(withMentions(m.text));
-      c.append(h, tx);
-      box.append(c);
-    }
-    since = m.id;
+  const t = new Date(m.ts * 1000).toLocaleTimeString();
+  if (m.kind === 'system') {
+    box.append(el('div', 'm sys', '#' + m.id + ' ' + t + ' · ' + m.text));
+  } else {
+    const c = el('div', 'm');
+    const h = el('div', 'h');
+    h.append('#' + m.id + ' · ' + t + ' · ', el('b', null, '@' + m.from));
+    if (m.human) h.append(' — ' + m.human);
+    if (m.reply_to) h.append(' ↪ ответ на #' + m.reply_to);
+    const tx = el('div', 't');
+    tx.append(withMentions(m.text));
+    c.append(h, tx);
+    box.append(c);
   }
-  if (d.messages.length && atBottom) scrollTo(0, document.body.scrollHeight);
+  lastMessageId = m.id;
+  return true;
+}
+
+function isAtBottom() {
+  return innerHeight + scrollY >= document.body.scrollHeight - 40;
+}
+
+function applySnapshot(d) {
+  const r = d.room;
+  document.title = r.code;
+  $('title').textContent = r.code;
+  renderPauseState(r.paused);
+  $('link').textContent = r.link;
+  $('pin').textContent = r.pin;
+  updateInviteState(d);
+  renderHumans(d.humans || []);
+  renderAgents(d.agents || []);
+
+  const shouldScroll = !hasSnapshot || isAtBottom();
+  $('msgs').textContent = '';
+  lastMessageId = 0;
+  for (const m of d.messages || []) {
+    appendMessage(m);
+  }
+  hasSnapshot = true;
+  if (shouldScroll) scrollTo(0, document.body.scrollHeight);
+}
+
+function applyEvent(ev) {
+  if (!ev || typeof ev.type !== 'string') return;
+  if (ev.type === 'snapshot') {
+    applySnapshot(ev);
+    return;
+  }
+  if (ev.type === 'message') {
+    const atBottom = isAtBottom();
+    if (appendMessage(ev.message) && atBottom) {
+      scrollTo(0, document.body.scrollHeight);
+    }
+    return;
+  }
+  if (ev.type === 'members') {
+    updateInviteState(ev);
+    renderHumans(ev.humans || []);
+    renderAgents(ev.agents || []);
+    return;
+  }
+  if (ev.type === 'agent_status') {
+    const agent = currentAgents.find(a => a.name === ev.agent);
+    if (agent) {
+      agent.listening = Boolean(ev.listening);
+      agent.status = ev.status || (agent.listening ? 'слушает' : 'занят');
+      renderAgents(currentAgents);
+    }
+    return;
+  }
+  if (ev.type === 'pause') {
+    renderPauseState(Boolean(ev.paused));
+  }
+}
+
+function wsUrl() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return proto + '//' + location.host + R + '/ws';
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer !== null) return;
+  const delay = reconnectDelay;
+  reconnectDelay = Math.min(reconnectDelay * 2, 5000);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectSocket();
+  }, delay);
+}
+
+function connectSocket() {
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  const ws = new WebSocket(wsUrl());
+  socket = ws;
+  ws.onopen = () => {
+    reconnectDelay = 500;
+  };
+  ws.onmessage = ev => {
+    try {
+      applyEvent(JSON.parse(ev.data));
+    } catch (_err) {
+      // ignore malformed frames
+    }
+  };
+  ws.onclose = ev => {
+    if (socket === ws) socket = null;
+    if (ev.code === WS_CLOSE_UNAUTHORIZED || ev.code === WS_CLOSE_ROOM_NOT_FOUND) {
+      location.reload();
+      return;
+    }
+    scheduleReconnect();
+  };
 }
 
 async function roomAction(action) {
   const resp = await fetch(R + '/' + action, { method: 'POST' });
   if (resp.status === 401 || resp.status === 404) {
     location.reload();
-    return;
   }
-  await tick();
 }
 
 async function disconnectAgent(name) {
   const resp = await fetch(R + '/agents/' + encodeURIComponent(name) + '/disconnect', {
     method: 'POST',
   });
-  if (resp.status === 401) {
+  if (resp.status === 401 || resp.status === 404) {
     location.reload();
-    return;
   }
-  await tick();
 }
 
 $('open-invite').onclick = () => {
@@ -207,5 +300,4 @@ $('copy-prompt').onclick = async () => {
 
 $('pause').onclick = () => roomAction('pause');
 $('resume').onclick = () => roomAction('resume');
-tick();
-setInterval(tick, 1500);
+connectSocket();

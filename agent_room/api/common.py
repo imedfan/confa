@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from fastapi import Request, Response
+from starlette.requests import HTTPConnection
 
 from agent_room.domain.models import Agent, Human, Room
 from agent_room.rendering import TemplateRenderer
@@ -14,22 +15,22 @@ ROOM_NOT_FOUND_TEXT = "Комнаты нет.\n"
 SESSION_COOKIE_NAME = "room_session"
 
 
-def get_settings(request: Request) -> Settings:
+def get_settings(request: HTTPConnection) -> Settings:
     settings: Settings = request.app.state.settings
     return settings
 
 
-def get_store(request: Request) -> RoomStore:
+def get_store(request: HTTPConnection) -> RoomStore:
     store: RoomStore = request.app.state.store
     return store
 
 
-def get_templates(request: Request) -> TemplateRenderer:
+def get_templates(request: HTTPConnection) -> TemplateRenderer:
     templates: TemplateRenderer = request.app.state.templates
     return templates
 
 
-def public_url(request: Request, settings: Settings) -> str:
+def public_url(request: HTTPConnection, settings: Settings) -> str:
     if settings.public_url:
         return settings.public_url.rstrip("/")
     host = request.headers.get("host") or f"{settings.host}:{settings.port}"
@@ -116,7 +117,7 @@ def revoked_reason_from_request(request: Request, room: Room) -> str | None:
     return room.revoked_tokens.get(token)
 
 
-def human_from_request(request: Request, room: Room) -> Human | None:
+def human_from_request(request: HTTPConnection, room: Room) -> Human | None:
     session_id = request.cookies.get(SESSION_COOKIE_NAME)
     if not session_id:
         return None

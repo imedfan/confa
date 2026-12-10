@@ -1,7 +1,8 @@
+import asyncio
+import contextlib
 import math
-import time
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 
 from agent_room.api.common import (
     SESSION_COOKIE_NAME,
@@ -16,7 +17,7 @@ from agent_room.api.common import (
     read_body_text,
     read_static_text,
 )
-from agent_room.domain.models import Human, Room
+from agent_room.domain.models import Room
 from agent_room.domain.operations import (
     AgentNotFoundError,
     EmptyHumanIdentityError,
@@ -25,13 +26,15 @@ from agent_room.domain.operations import (
     InvalidPinError,
     NameTakenError,
     PinLockedError,
-    suggest_agent_name,
 )
+from agent_room.store import build_members_payload, build_room_snapshot
 
 router = APIRouter()
 
 ROOM_NOT_FOUND_JSON = {"error": "Комнаты нет."}
 SESSION_REQUIRED_JSON = {"error": "Нужен вход по PIN."}
+WS_CLOSE_UNAUTHORIZED = 4401
+WS_CLOSE_ROOM_NOT_FOUND = 4404
 
 
 def _render_room_page(room: Room | None, request: Request) -> Response:
@@ -42,13 +45,26 @@ def _render_room_page(room: Room | None, request: Request) -> Response:
     return html_response(read_static_text("entry.html"))
 
 
-def _human_dict(human: Human, agent_name: str | None = None) -> dict[str, str | None]:
-    return {
-        "name": human.name,
-        "role": human.role,
-        "label": human.label,
-        "agent": agent_name,
-    }
+async def _wait_page_disconnect(websocket: WebSocket) -> None:
+    try:
+        while True:
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                return
+    except WebSocketDisconnect:
+        return
+
+
+async def _send_page_events(
+    websocket: WebSocket,
+    queue: asyncio.Queue[dict[str, object]],
+) -> None:
+    try:
+        while True:
+            event = await queue.get()
+            await websocket.send_json(event)
+    except WebSocketDisconnect:
+        return
 
 
 @router.get("/")
@@ -189,10 +205,6 @@ async def room_feed(room_code: str, request: Request) -> Response:
         since = max(0, int(request.query_params.get("since", "0")))
     except ValueError:
         since = 0
-    now = time.time()
-    agent_by_human = {a.human_session_id: a.name for a in room.agents.values()}
-    my_agent = agent_by_human.get(human.session_id)
-    suggested_name = suggest_agent_name(room, exclude_session_id=human.session_id)
     return json_response(
         {
             "room": {
@@ -201,26 +213,50 @@ async def room_feed(room_code: str, request: Request) -> Response:
                 "pin": room.pin,
                 "paused": room.paused,
             },
-            "me": _human_dict(human, my_agent),
-            "can_invite": my_agent is None,
-            "suggested_agent_name": suggested_name,
-            "humans": [
-                _human_dict(h, agent_by_human.get(h.session_id)) for h in room.humans.values()
-            ],
-            "agents": [
-                {
-                    "name": agent.name,
-                    "human": agent.human_label,
-                    "mine": agent.human_session_id == human.session_id,
-                    "listening": agent.listening > 0,
-                    "status": agent.status,
-                    "seen_ago": int(now - agent.last_seen),
-                }
-                for agent in room.agents.values()
-            ],
+            **build_members_payload(room, human, include_seen_ago=True),
             "messages": [msg.to_dict() for msg in room.messages[since:]],
         }
     )
+
+
+@router.websocket("/r/{room_code}/ws")
+async def room_page_ws(room_code: str, websocket: WebSocket) -> None:
+    await websocket.accept()
+    store = get_store(websocket)
+    room = store.get(room_code)
+    if room is None:
+        await websocket.close(code=WS_CLOSE_ROOM_NOT_FOUND, reason=ROOM_NOT_FOUND_JSON["error"])
+        return
+    human = human_from_request(websocket, room)
+    if human is None:
+        await websocket.close(code=WS_CLOSE_UNAUTHORIZED, reason=SESSION_REQUIRED_JSON["error"])
+        return
+
+    settings = get_settings(websocket)
+    room_link = f"{public_url(websocket, settings)}/r/{room.code}"
+    snapshot = build_room_snapshot(room, human, room_link)
+    subscriber = store.subscribe_page(room.code, human.session_id)
+    try:
+        await websocket.send_json(snapshot)
+        disconnect_task = asyncio.create_task(_wait_page_disconnect(websocket))
+        send_task = asyncio.create_task(_send_page_events(websocket, subscriber.queue))
+        done, pending = await asyncio.wait(
+            {disconnect_task, send_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        for task in done:
+            exc = task.exception()
+            if exc is not None and not isinstance(exc, WebSocketDisconnect | RuntimeError):
+                raise exc
+    except (WebSocketDisconnect, RuntimeError):
+        return
+    finally:
+        store.unsubscribe_page(room.code, subscriber)
 
 
 @router.post("/r/{room_code}/pause")

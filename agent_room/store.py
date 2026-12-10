@@ -2,6 +2,7 @@ import asyncio
 import json
 import secrets
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from agent_room.domain.models import Agent, Human, Invitation, Message, Room, new_agent
@@ -18,7 +19,81 @@ from agent_room.domain.operations import (
     leave_agent,
     post_agent_message,
     set_paused,
+    suggest_agent_name,
 )
+
+
+def human_payload(human: Human, agent_name: str | None = None) -> dict[str, object]:
+    return {
+        "name": human.name,
+        "role": human.role,
+        "label": human.label,
+        "agent": agent_name,
+    }
+
+
+def agent_payload(
+    agent: Agent,
+    human_session_id: str,
+    *,
+    include_seen_ago: bool = False,
+    now: float | None = None,
+) -> dict[str, object]:
+    data: dict[str, object] = {
+        "name": agent.name,
+        "human": agent.human_label,
+        "mine": agent.human_session_id == human_session_id,
+        "listening": agent.listening > 0,
+        "status": agent.status,
+    }
+    if include_seen_ago:
+        ts_now = now if now is not None else time.time()
+        data["seen_ago"] = int(ts_now - agent.last_seen)
+    return data
+
+
+def build_members_payload(
+    room: Room,
+    human: Human,
+    *,
+    include_seen_ago: bool = False,
+) -> dict[str, object]:
+    agent_by_human = {a.human_session_id: a.name for a in room.agents.values()}
+    my_agent = agent_by_human.get(human.session_id)
+    now = time.time() if include_seen_ago else None
+    return {
+        "me": human_payload(human, my_agent),
+        "can_invite": my_agent is None,
+        "suggested_agent_name": suggest_agent_name(room, exclude_session_id=human.session_id),
+        "humans": [
+            human_payload(h, agent_by_human.get(h.session_id)) for h in room.humans.values()
+        ],
+        "agents": [
+            agent_payload(a, human.session_id, include_seen_ago=include_seen_ago, now=now)
+            for a in room.agents.values()
+        ],
+    }
+
+
+def build_room_snapshot(room: Room, human: Human, room_link: str) -> dict[str, object]:
+    return {
+        "type": "snapshot",
+        "room": {
+            "code": room.code,
+            "link": room_link,
+            "pin": room.pin,
+            "paused": room.paused,
+        },
+        **build_members_payload(room, human),
+        "messages": [msg.to_dict() for msg in room.messages],
+    }
+
+
+@dataclass(eq=False)
+class PageSubscriber:
+    human_session_id: str
+    queue: asyncio.Queue[dict[str, object]]
+    loop: asyncio.AbstractEventLoop
 
 
 def _generate_pin() -> str:
@@ -58,6 +133,7 @@ class RoomStore:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.rooms: dict[str, Room] = {}
         self._events: dict[str, RoomEvents] = {}
+        self._page_subscribers: dict[str, set[PageSubscriber]] = {}
         self._load()
 
     def path(self, room_code: str) -> Path:
@@ -105,6 +181,86 @@ class RoomStore:
         if room_events is not None:
             room_events.notify()
 
+    def subscribe_page(self, room_code: str, human_session_id: str) -> PageSubscriber:
+        subscriber = PageSubscriber(
+            human_session_id=human_session_id,
+            queue=asyncio.Queue(),
+            loop=asyncio.get_running_loop(),
+        )
+        self._page_subscribers.setdefault(room_code, set()).add(subscriber)
+        return subscriber
+
+    def unsubscribe_page(self, room_code: str, subscriber: PageSubscriber) -> None:
+        subscribers = self._page_subscribers.get(room_code)
+        if subscribers is None:
+            return
+        subscribers.discard(subscriber)
+        if not subscribers:
+            self._page_subscribers.pop(room_code, None)
+
+    def _push_page_event(self, subscriber: PageSubscriber, event: dict[str, object]) -> None:
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if current_loop is subscriber.loop:
+            subscriber.queue.put_nowait(event)
+        elif not subscriber.loop.is_closed():
+            subscriber.loop.call_soon_threadsafe(subscriber.queue.put_nowait, event)
+
+    def _broadcast_page_event(self, room_code: str, event: dict[str, object]) -> None:
+        subscribers = self._page_subscribers.get(room_code)
+        if not subscribers:
+            return
+        for subscriber in list(subscribers):
+            self._push_page_event(subscriber, event)
+
+    def _broadcast_members(self, room: Room) -> None:
+        subscribers = self._page_subscribers.get(room.code)
+        if not subscribers:
+            return
+        for subscriber in list(subscribers):
+            human = room.humans.get(subscriber.human_session_id)
+            if human is None:
+                continue
+            event: dict[str, object] = {"type": "members", **build_members_payload(room, human)}
+            self._push_page_event(subscriber, event)
+
+    def _broadcast_message(self, room: Room, msg: Message) -> None:
+        self._broadcast_page_event(room.code, {"type": "message", "message": msg.to_dict()})
+
+    def _broadcast_pause(self, room: Room, paused: bool) -> None:
+        self._broadcast_page_event(room.code, {"type": "pause", "paused": paused})
+
+    def _broadcast_agent_status(self, room: Room, agent: Agent) -> None:
+        self._broadcast_page_event(
+            room.code,
+            {
+                "type": "agent_status",
+                "agent": agent.name,
+                "listening": agent.listening > 0,
+                "status": agent.status,
+            },
+        )
+
+    def begin_listening(self, room: Room, agent: Agent) -> int:
+        was_listening = agent.listening > 0
+        agent.gen += 1
+        my_gen = agent.gen
+        agent.listening += 1
+        agent.last_seen = time.time()
+        self.notify(room.code)
+        if not was_listening and agent.name in room.agents:
+            self._broadcast_agent_status(room, agent)
+        return my_gen
+
+    def end_listening(self, room: Room, agent: Agent) -> None:
+        was_listening = agent.listening > 0
+        agent.listening = max(0, agent.listening - 1)
+        agent.last_seen = time.time()
+        if was_listening and agent.listening == 0 and agent.name in room.agents:
+            self._broadcast_agent_status(room, agent)
+
     def enter_human(
         self,
         room: Room,
@@ -136,6 +292,8 @@ class RoomStore:
         )
         self._log_message(room, result.system_message)
         self.notify(room.code)
+        self._broadcast_members(room)
+        self._broadcast_message(room, result.system_message)
         return result
 
     def create_invitation(
@@ -184,6 +342,9 @@ class RoomStore:
             if result.system_message is not None:
                 self._log_message(room, result.system_message)
             self.notify(room.code)
+            self._broadcast_members(room)
+            if result.system_message is not None:
+                self._broadcast_message(room, result.system_message)
         return result
 
     def post_message(
@@ -203,6 +364,7 @@ class RoomStore:
         )
         self._log_message(room, result.message)
         self.notify(room.code)
+        self._broadcast_message(room, result.message)
         return result
 
     def set_paused(self, room: Room, paused: bool) -> PauseResult:
@@ -212,6 +374,8 @@ class RoomStore:
             self.log(room, {"type": event_type, "ts": result.system_message.ts})
             self._log_message(room, result.system_message)
             self.notify(room.code)
+            self._broadcast_pause(room, result.paused)
+            self._broadcast_message(room, result.system_message)
         return result
 
     def leave_agent(self, room: Room, agent: Agent) -> AgentRemovedResult:
@@ -226,6 +390,8 @@ class RoomStore:
         )
         self._log_message(room, result.system_message)
         self.notify(room.code)
+        self._broadcast_members(room)
+        self._broadcast_message(room, result.system_message)
         return result
 
     def disconnect_agent(
@@ -246,6 +412,8 @@ class RoomStore:
         )
         self._log_message(room, result.system_message)
         self.notify(room.code)
+        self._broadcast_members(room)
+        self._broadcast_message(room, result.system_message)
         return result
 
     def _load(self) -> None:

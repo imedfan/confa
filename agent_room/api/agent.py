@@ -251,11 +251,7 @@ async def wait_room(room_code: str, request: Request) -> Response:
     events = store.events(room.code)
     poll_interval = settings.disconnect_poll_interval
 
-    agent.gen += 1
-    my_gen = agent.gen
-    agent.listening += 1
-    agent.last_seen = time.time()
-    events.notify()
+    my_gen = store.begin_listening(room, agent)
 
     status = "timeout"
     batch: list[Message] = []
@@ -321,8 +317,7 @@ async def wait_room(room_code: str, request: Request) -> Response:
                 batch = pending_messages(room, agent, include_all=include_all)
                 agent.cursor = len(room.messages)
     finally:
-        agent.listening -= 1
-        agent.last_seen = time.time()
+        store.end_listening(room, agent)
 
     if status == "revoked" and revoked_reason is not None:
         return text_response(f"{revoked_reason}\n", status_code=410)
