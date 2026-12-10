@@ -786,7 +786,27 @@ $('jump').onclick = () => {
   feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });
 };
 
+// Тач: тап по сообщению открывает его панель действий, тап мимо или прокрутка — закрывает.
+function closeTools(except) {
+  for (const node of document.querySelectorAll('.msg.tools-open')) {
+    if (node !== except) node.classList.remove('tools-open');
+  }
+}
+
+$('msgs').addEventListener('pointerup', e => {
+  if (e.pointerType === 'mouse') return;
+  const node = e.target.closest('.msg');
+  if (!node || e.target.closest('.msg-tools, a, button')) return;
+  closeTools(node);
+  node.classList.toggle('tools-open');
+});
+
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse' && !e.target.closest('.msg.tools-open')) closeTools(null);
+});
+
 feed.addEventListener('scroll', () => {
+  closeTools(null);
   if (unseenBelow && isAtBottom()) {
     unseenBelow = 0;
     $('jump').hidden = true;

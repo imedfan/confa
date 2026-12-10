@@ -7,9 +7,9 @@
 
   const RAMP = ' .·::;-~=+<>*x#%@';
   const RARE = '01{}[]/\\λ$&';
-  const ALPHAS = [0.07, 0.11, 0.16, 0.22, 0.3, 0.4, 0.52, 0.66];
+  const ALPHAS = [0.13, 0.18, 0.24, 0.31, 0.4, 0.5, 0.62, 0.75];
   // оттенки: серый, мясо, бирюза, фиолет
-  const HUES = ['181,169,175', '255,84,104', '69,224,192', '155,123,255'];
+  const HUES = ['241,233,230', '255,84,104', '69,224,192', '155,123,255'];
   const STYLES = HUES.map(h => ALPHAS.map(a => 'rgba(' + h + ',' + a + ')'));
   const FRAME_MS = 1000 / 30;
 
@@ -73,7 +73,7 @@
       pointer.x = pointer.tx = W * 0.72;
       pointer.y = pointer.ty = H * 0.7;
     }
-    ctx.font = (small ? 11 : 12) + 'px "JetBrains Mono", ui-monospace, Menlo, monospace';
+    ctx.font = '600 ' + (small ? 12 : 13) + 'px "JetBrains Mono", ui-monospace, Menlo, monospace';
     ctx.textBaseline = 'top';
   }
 
@@ -125,7 +125,7 @@
         const near = d < R ? 1 - d / R : 0;
         let ring = 0;
         for (const rp of ripples) {
-          const age = t - rp.t0;
+          const age = Math.max(0, t - rp.t0);
           const rr = age * 0.22;
           const rd = Math.hypot(xx - rp.x, yy - rp.y) - rr;
           if (rd > -30 && rd < 30) {
@@ -157,16 +157,16 @@
     }
 
     for (const rp of ripples) {
-      const age = t - rp.t0;
+      const age = Math.max(0, t - rp.t0);
       const a = 1 - age / 2600;
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = 'rgba(227,38,63,' + 0.35 * a + ')';
       ctx.beginPath();
-      ctx.arc(rp.x, rp.y, age * 0.22, 0, Math.PI * 2);
+      ctx.arc(rp.x, rp.y, Math.max(0, age * 0.22), 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = 'rgba(69,224,192,' + 0.14 * a + ')';
       ctx.beginPath();
-      ctx.arc(rp.x, rp.y, age * 0.22 * 1.7, 0, Math.PI * 2);
+      ctx.arc(rp.x, rp.y, Math.max(0, age * 0.22 * 1.7), 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -177,7 +177,9 @@
     ctx.fillRect(pointer.x - R, pointer.y - R, R * 2, R * 2);
   }
 
-  function loop(t) {
+  // Время кадра и время ряби берём из одной шкалы — performance.now().
+  function loop() {
+    const t = performance.now();
     if (t - lastFrame >= FRAME_MS) {
       lastFrame = t;
       draw(t);

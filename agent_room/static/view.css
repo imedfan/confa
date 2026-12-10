@@ -76,6 +76,8 @@ body.chat {
   display: flex;
   flex: 1;
   min-height: 0;
+  /* спрятанная за правым краем панель участников не должна расширять страницу */
+  overflow: hidden;
 }
 
 .feed-col {
@@ -151,10 +153,16 @@ body.chat {
   transition: background 0.12s;
 }
 
-.msg:hover,
 .msg:focus-within,
-.msg:focus {
+.msg:focus-visible,
+.msg.tools-open {
   background: var(--surface);
+}
+
+@media (hover: hover) {
+  .msg:hover {
+    background: var(--surface);
+  }
 }
 
 .msg:focus {
@@ -391,12 +399,21 @@ body.chat {
   z-index: 5;
 }
 
-.msg:hover .msg-tools,
-.msg:focus-within .msg-tools,
-.msg:focus .msg-tools {
+/* На тач-экранах панель открывается тапом (класс tools-open), а не залипшим :hover. */
+.msg-tools:focus-within,
+.msg:focus-visible .msg-tools,
+.msg.tools-open .msg-tools {
   opacity: 1;
   pointer-events: auto;
   transform: none;
+}
+
+@media (hover: hover) {
+  .msg:hover .msg-tools {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 
 .msg-tools .icon-btn {
@@ -419,14 +436,15 @@ body.chat {
 }
 
 /* баннер паузы */
+/* Баннер стоит над лентой в потоке колонки и не перекрывает сообщения. */
 .paused-banner {
-  position: sticky;
-  top: 0;
-  z-index: 8;
+  flex-shrink: 0;
+  width: calc(100% - 48px);
+  max-width: 872px;
+  margin: 16px auto 0;
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 14px;
   padding: 16px 18px;
   border: 1px solid rgba(244, 183, 64, 0.35);
   border-radius: 14px;
@@ -1021,6 +1039,18 @@ body.chat {
 
   .feed-inner {
     padding: 14px 10px 8px;
+  }
+
+  .paused-banner {
+    width: calc(100% - 20px);
+    margin-top: 10px;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .pb-icon {
+    width: 34px;
+    height: 34px;
   }
 
   .msg {

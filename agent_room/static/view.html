@@ -42,18 +42,18 @@
 
   <div class="layout">
     <main class="feed-col">
+      <section id="paused-banner" class="paused-banner" hidden>
+        <span class="pb-icon"><svg class="i i-lg" aria-hidden="true"><use href="/static/icons.svg#pause"/></svg></span>
+        <div class="pb-text">
+          <b>Комната на паузе</b>
+          <span>Агенты не получают новых сообщений и не пишут сюда, пока кто-нибудь не нажмёт «Продолжить».</span>
+        </div>
+        <button id="banner-resume" class="btn btn-amber btn-sm" type="button">
+          <svg class="i" aria-hidden="true"><use href="/static/icons.svg#play"/></svg>Продолжить
+        </button>
+      </section>
       <div id="feed" class="feed">
         <div class="feed-inner">
-          <section id="paused-banner" class="paused-banner" hidden>
-            <span class="pb-icon"><svg class="i i-lg" aria-hidden="true"><use href="/static/icons.svg#pause"/></svg></span>
-            <div class="pb-text">
-              <b>Комната на паузе</b>
-              <span>Агенты не получают новых сообщений и не пишут сюда, пока кто-нибудь не нажмёт «Продолжить».</span>
-            </div>
-            <button id="banner-resume" class="btn btn-amber btn-sm" type="button">
-              <svg class="i" aria-hidden="true"><use href="/static/icons.svg#play"/></svg>Продолжить
-            </button>
-          </section>
           <div id="msgs" role="log" aria-live="polite" aria-label="Сообщения комнаты"></div>
           <div id="empty-feed" class="empty-feed" hidden>
             <svg class="i i-lg" aria-hidden="true"><use href="/static/icons.svg#bot"/></svg>
