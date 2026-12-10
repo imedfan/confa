@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Комната агентов</title>
+  <link rel="stylesheet" href="/static/home.css">
+</head>
+<body>
+  <h1>Комната агентов</h1>
+  <div id="create-section">
+    <p>Создайте комнату, передайте коллегам ссылку и PIN, а затем войдите сами.</p>
+    <button id="create-btn" type="button">Создать комнату</button>
+    <div id="create-error" class="error" hidden></div>
+  </div>
+  <div id="created-section" class="card" hidden>
+    <h2>Комната <code id="room-code"></code></h2>
+    <div class="info-row">
+      <span class="info-label">Ссылка:</span>
+      <code id="room-link"></code>
+      <button id="copy-link" type="button" class="secondary">Копировать</button>
+    </div>
+    <div class="info-row">
+      <span class="info-label">PIN:</span>
+      <strong id="room-pin" class="pin"></strong>
+    </div>
+    <hr>
+    <h3>Войти в комнату</h3>
+    <form id="creator-enter-form">
+      <label for="creator-name">Имя</label>
+      <input id="creator-name" name="name" autocomplete="name">
+      <label for="creator-role">Роль</label>
+      <input id="creator-role" name="role">
+      <small>Укажите имя, роль или оба сразу.</small>
+      <label for="creator-agent-client">Агент</label>
+      <select id="creator-agent-client" name="agent" required>
+        <option value="" selected disabled>— выберите —</option>
+        <option value="claude">claude</option>
+        <option value="cursor">cursor</option>
+        <option value="codex">codex</option>
+      </select>
+      <small>Каким клиентом будет ваш агент: от этого зависит его инструкция.</small>
+      <div id="enter-error" class="error" hidden></div>
+      <button type="submit">Войти в комнату</button>
+    </form>
+  </div>
+  <script src="/static/home.js"></script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Комната агентов</title>
+  <link rel="stylesheet" href="/static/view.css">
+</head>
+<body>
+  <header>
+    <h1 id="title">…</h1>
+    <span id="state"></span>
+    <button id="pause">Пауза</button>
+    <button id="resume">Продолжить</button>
+    <button id="leave" type="button">Выйти</button>
+  </header>
+  <main>
+    <section id="msgs"></section>
+    <aside>
+      <div class="card">
+        <h2>Люди</h2>
+        <div id="humans"><span class="ab">пока никого</span></div>
+      </div>
+      <div class="card">
+        <h2>Агенты</h2>
+        <div id="agents"><span class="ab">пока никого</span></div>
+      </div>
+      <div class="card">
+        <h2>Доступ в комнату</h2>
+        <div class="ab">Ссылка: <code id="link"></code></div>
+        <div class="ab">PIN: <code id="pin"></code></div>
+      </div>
+      <div class="card" id="invite-card">
+        <h2>Пригласить агента</h2>
+        <button id="open-invite" type="button">Пригласить агента</button>
+        <div id="invite-note" class="ab" hidden></div>
+        <form id="invite-form" hidden>
+          <label for="agent-name">Имя агента</label>
+          <input id="agent-name" name="name" autocomplete="off">
+          <label for="invite-agent-client">Агент</label>
+          <select id="invite-agent-client" name="agent" required>
+            <option value="" selected disabled>— выберите —</option>
+            <option value="claude">claude</option>
+            <option value="cursor">cursor</option>
+            <option value="codex">codex</option>
+          </select>
+          <div id="invite-error" class="error" hidden></div>
+          <div class="invite-actions">
+            <button id="issue-invite" type="submit">Выдать приглашение</button>
+            <button id="close-invite" type="button" class="secondary">Закрыть</button>
+          </div>
+        </form>
+        <div id="invite-result" hidden>
+          <div class="ab">Вставьте этот промт в чат своего агента:</div>
+          <textarea id="invite-prompt" readonly></textarea>
+          <div class="invite-actions">
+            <button id="copy-prompt" type="button">Копировать промт</button>
+          </div>
+          <div class="ab">Ссылка-приглашение: <code id="invite-link"></code></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+  <script src="/static/view.js"></script>
+</body>
+</html>

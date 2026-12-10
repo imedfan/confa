@@ -1,0 +1,10 @@
+room-data/
+.scratch/*
+!.scratch/.gitkeep
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.DS_Store
