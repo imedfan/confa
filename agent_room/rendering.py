@@ -72,6 +72,7 @@ class TemplateRenderer:
                 "code": room.code,
                 "participants": format_participants(room),
                 "agent_name": agent.name,
+                "human_label": agent.human_label or "—",
                 "token": agent.token,
                 "auth_header": auth_header,
                 "wait_url": wait_url,
