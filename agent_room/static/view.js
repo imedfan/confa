@@ -781,6 +781,7 @@ $('copy-share').onclick = () => copyShare($('copy-share'));
 $('share').onclick = () => copyShare(null);
 $('pause-toggle').onclick = () => roomAction(room && room.paused ? 'resume' : 'pause');
 $('banner-resume').onclick = () => roomAction('resume');
+$('export').href = R + '/export';
 $('leave').onclick = () => leaveRoom();
 $('jump').onclick = () => {
   feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });

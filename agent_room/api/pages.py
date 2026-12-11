@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import math
+import time
 
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
 
@@ -17,6 +18,7 @@ from agent_room.api.common import (
     read_body_text,
     read_static_text,
 )
+from agent_room.domain.delivery import format_history_markdown
 from agent_room.domain.models import Room
 from agent_room.domain.operations import (
     AgentNotFoundError,
@@ -249,6 +251,26 @@ async def room_feed(room_code: str, request: Request) -> Response:
             ),
             "messages": [msg.to_dict() for msg in room.messages[since:]],
         }
+    )
+
+
+@router.get("/r/{room_code}/export")
+async def export_history(room_code: str, request: Request) -> Response:
+    store = get_store(request)
+    room = store.get(room_code)
+    if room is None:
+        return json_response(ROOM_NOT_FOUND_JSON, status_code=404)
+    if human_from_request(request, room) is None:
+        return json_response(SESSION_REQUIRED_JSON, status_code=401)
+    now = time.time()
+    filename = f"room-{room.code}-{time.strftime('%Y-%m-%d', time.localtime(now))}.md"
+    return Response(
+        content=format_history_markdown(room, now),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
     )
 
 
