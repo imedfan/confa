@@ -185,9 +185,7 @@ def test_journal_records_all_room_events_with_timestamps(make_app, tmp_path: Pat
     assert ("owl", "занят") in agent_statuses
 
     agent_msgs = [ev for ev in events if ev["type"] == "msg" and ev.get("kind") == "agent"]
-    assert any(
-        ev.get("from") == "fox" and ev.get("text") == "@owl проверь лимиты" for ev in agent_msgs
-    )
+    assert [(ev["from"], ev["mentions"]) for ev in agent_msgs] == [("fox", ["owl"])]
 
     assert "pause" in types
     assert "resume" in types
@@ -488,7 +486,7 @@ def test_measurement_log_io_failure_does_not_break_room_operations(
         assert c1.get(f"/r/{code}").status_code == 404
 
 
-def test_lone_surrogate_in_json_body_is_logged_and_delivered(make_app, tmp_path: Path) -> None:
+def test_lone_surrogate_in_json_body_is_delivered_and_journaled(make_app, tmp_path: Path) -> None:
     app = make_app(data_dir=str(tmp_path / "log"), log_enabled=True, default_settle=0.0)
     with TestClient(app) as client:
         created = create_room_json(client)
@@ -514,8 +512,10 @@ def test_lone_surrogate_in_json_body_is_logged_and_delivered(make_app, tmp_path:
             headers={"Authorization": f"Bearer {tok_owl}"},
         )
         assert [m["text"] for m in waited.json()["messages"]] == ["@owl ? bad"]
-        journal = (tmp_path / "log" / f"{code}.jsonl").read_text(encoding="utf-8")
-        assert "@owl ? bad" in journal
+        events = _read_jsonl(tmp_path / "log" / f"{code}.jsonl")
+        assert [ev["length"] for ev in events if ev["type"] == "msg" and ev["kind"] == "agent"] == [
+            len("@owl ? bad")
+        ]
 
 
 def test_journal_records_delivery_to_agent_for_wait_and_ws(make_app, tmp_path: Path) -> None:
@@ -533,18 +533,51 @@ def test_journal_records_delivery_to_agent_for_wait_and_ws(make_app, tmp_path: P
         c2.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_owl)
 
         c1.post(f"/r/{code}/msg", headers=auth_fox, content="@owl по wait".encode())
+        wait_id = len(c1.get(f"/r/{code}/feed").json()["messages"])
         assert c2.get(f"/r/{code}/wait?timeout=0&settle=0", headers=auth_owl).status_code == 200
 
         with c2.websocket_connect(f"/r/{code}/agent/ws?token={tok_owl}&settle=0") as ws_owl:
             c1.post(f"/r/{code}/msg", headers=auth_fox, content="@owl по ws".encode())
+            ws_id = wait_id + 1
             assert "@owl по ws" in ws_owl.receive_text()
 
     events = _read_jsonl(data_dir / f"{code}.jsonl")
-    published = {ev["text"]: ev for ev in events if ev["type"] == "msg"}
+    published = {ev["id"]: ev for ev in events if ev["type"] == "msg"}
     delivered = [ev for ev in events if ev["type"] == "delivered" and ev["agent"] == "owl"]
-    for via, text in (("wait", "@owl по wait"), ("ws", "@owl по ws")):
-        msg = published[text]
+    for via, msg_id in (("wait", wait_id), ("ws", ws_id)):
+        msg = published[msg_id]
         [event] = [ev for ev in delivered if ev["ids"] == [msg["id"]]]
         assert event["via"] == via
         assert event["ts"] >= msg["ts"]
     assert all(set(ev) == {"type", "agent", "ids", "via", "ts"} for ev in delivered)
+
+
+def test_journal_and_console_keep_no_message_text(
+    make_app,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    data_dir = tmp_path / "no-text"
+    secret_text = "@owl код банка 9137-секрет"
+    with TestClient(make_app(data_dir=str(data_dir))) as client:
+        created = create_room_json(client)
+        code, pin = created["code"], created["pin"]
+        assert enter_human(client, code, pin, name="Артём", role="бэк").status_code == 200
+        _, _, tok_fox = join_via_invite(client, issue_invite(client, code, name="fox")["link"])
+        client.post(
+            f"/r/{code}/msg",
+            headers={"Authorization": f"Bearer {tok_fox}"},
+            content=secret_text.encode(),
+        )
+
+    raw_log = (data_dir / f"{code}.jsonl").read_text(encoding="utf-8")
+    assert "9137-секрет" not in raw_log
+    assert "9137-секрет" not in capsys.readouterr().out
+    msgs = [ev for ev in _read_jsonl(data_dir / f"{code}.jsonl") if ev["type"] == "msg"]
+    assert msgs
+    for ev in msgs:
+        assert set(ev) == {"type", "id", "ts", "from", "kind", "mentions", "reply_to", "length"}
+    [agent_msg] = [ev for ev in msgs if ev["kind"] == "agent"]
+    assert agent_msg["from"] == "fox"
+    assert agent_msg["mentions"] == ["owl"]
+    assert agent_msg["length"] == len(secret_text)
