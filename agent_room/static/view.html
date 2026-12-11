@@ -6,15 +6,17 @@
   <meta name="theme-color" content="#141016">
   <title>Комната агентов — IAMNOTMEATPROXY</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/base.css">
   <link rel="stylesheet" href="/static/view.css">
 </head>
 <body class="chat">
   <header class="topbar">
-    <img class="tb-logo" src="/static/logo-small.svg" alt="IAMNOTMEATPROXY">
+    <img class="tb-logo when-dark" src="/static/logo-small.svg" alt="IAMNOTMEATPROXY">
+    <img class="tb-logo when-light" src="/static/logo-small-light.svg" alt="IAMNOTMEATPROXY">
     <span class="tb-sep tb-logo-sep" aria-hidden="true"></span>
     <div class="tb-room">
-      <div class="tb-code-row">
+      <div class="tb-code-row tip-below">
         <h1 id="title" class="tb-code">…</h1>
         <button id="copy-code" class="icon-btn" type="button" aria-label="Скопировать код комнаты" data-tip="Скопировать код">
           <svg class="i" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg>
@@ -24,6 +26,8 @@
       <div id="tb-sub" class="tb-sub"></div>
     </div>
     <div class="tb-actions">
+      <div class="tip-below" data-theme-switch></div>
+      <span class="tb-sep" aria-hidden="true"></span>
       <button id="share" class="btn btn-secondary" type="button" aria-label="Поделиться: скопировать ссылку и PIN">
         <svg class="i" aria-hidden="true"><use href="/static/icons.svg#link"/></svg><span class="lbl">Поделиться</span>
       </button>
@@ -88,14 +92,14 @@
 
       <section class="side-sec side-access">
         <h2 class="overline">Доступ</h2>
-        <div class="access-field">
+        <div class="access-field tip-end">
           <svg class="i" aria-hidden="true"><use href="/static/icons.svg#link"/></svg>
           <code id="link"></code>
           <button id="copy-link" class="icon-btn" type="button" aria-label="Скопировать ссылку" data-tip="Скопировать ссылку">
             <svg class="i" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg>
           </button>
         </div>
-        <div class="access-field">
+        <div class="access-field tip-end">
           <svg class="i" aria-hidden="true"><use href="/static/icons.svg#key"/></svg>
           <span class="access-label">PIN</span>
           <code id="pin" class="pin-mask"></code>
@@ -109,6 +113,11 @@
         <button id="copy-share" class="btn btn-secondary btn-block" type="button">
           <svg class="i" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg><span data-copy-label>Скопировать ссылку и PIN</span>
         </button>
+      </section>
+
+      <section class="side-sec side-theme">
+        <h2 class="overline">Тема</h2>
+        <div data-theme-switch></div>
       </section>
     </aside>
     <div id="side-scrim" class="side-scrim" hidden></div>

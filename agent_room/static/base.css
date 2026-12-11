@@ -25,6 +25,75 @@
   --radius-sm: 8px;
   --ring: 0 0 0 3px rgba(227, 38, 63, 0.28);
   --shadow: 0 24px 60px rgba(5, 2, 6, 0.55);
+  --shadow-sm: 0 8px 20px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 30px 80px rgba(0, 0, 0, 0.6);
+  /* полупрозрачные подложки задаются тройкой RGB: rgb(var(--well-rgb) / 0.8) */
+  --bg-rgb: 20 16 22;
+  --well-rgb: 20 16 22;
+  --glass-rgb: 26 21 28;
+  --line-hover: #4d4250;
+  --btn-top: #ff5468;
+  --btn-bottom: #e3263f;
+  --btn-top-hover: #ff6b7d;
+  --btn-bottom-hover: #ee3049;
+  --tip-bg: #0f0c10;
+  --toast-bg: rgba(30, 24, 32, 0.96);
+  --alert-text: #ffb3bd;
+  --on-teal: #0d2a24;
+  --code-bg: #110d12;
+  --code-text: #e6dcd8;
+  --dialog-bg: #1c171e;
+  --paused-bg: #1a1513;
+  --overlay: rgba(10, 7, 11, 0.7);
+}
+
+/* Светлая тема: тот же «мясной» акцент на тёплой бумаге. Атрибут ставит theme.js до отрисовки. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f7f2ef;
+  --bg2: #ffffff;
+  --surface: #ffffff;
+  --surface2: #f3ece8;
+  --surface3: #e8dfda;
+  --line: #e7ddd8;
+  --line2: #d8cbc5;
+  --text: #1d1519;
+  --text2: #5e5157;
+  --text3: #84767d;
+  --meat: #e3263f;
+  --meat-hi: #d01f39;
+  --teal: #0a8f76;
+  --amber: #b47708;
+  --violet: #7b5cf0;
+  --orange: #c8622a;
+  --blue: #2f62e0;
+  --ring: 0 0 0 3px rgba(227, 38, 63, 0.2);
+  --shadow: 0 24px 60px rgba(58, 30, 40, 0.12);
+  --shadow-sm: 0 8px 20px rgba(58, 30, 40, 0.1);
+  --shadow-lg: 0 30px 80px rgba(58, 30, 40, 0.18);
+  --bg-rgb: 247 242 239;
+  --well-rgb: 255 255 255;
+  --glass-rgb: 255 255 255;
+  --line-hover: #c4b4ad;
+  --btn-top: #f0384f;
+  --btn-bottom: #d01f39;
+  --btn-top-hover: #f5495f;
+  --btn-bottom-hover: #da2840;
+  --tip-bg: #ffffff;
+  --toast-bg: rgba(255, 255, 255, 0.97);
+  --alert-text: #b3162e;
+  --on-teal: #ffffff;
+  --code-bg: #f6f0ed;
+  --code-text: #3a2e35;
+  --dialog-bg: #ffffff;
+  --paused-bg: #fffaf0;
+  --overlay: rgba(42, 29, 36, 0.35);
+}
+
+/* Картинки в двух вариантах (логотипы): показывается только вариант текущей темы. */
+:root[data-theme="light"] .when-dark,
+:root:not([data-theme="light"]) .when-light {
+  display: none;
 }
 
 *,
@@ -127,13 +196,13 @@ code,
 }
 
 .btn-primary {
-  background: linear-gradient(180deg, var(--meat-hi), var(--meat));
+  background: linear-gradient(180deg, var(--btn-top), var(--btn-bottom));
   color: #fff;
   box-shadow: 0 8px 24px rgba(227, 38, 63, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ff6b7d, #ee3049);
+  background: linear-gradient(180deg, var(--btn-top-hover), var(--btn-bottom-hover));
   box-shadow: 0 10px 30px rgba(227, 38, 63, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
@@ -223,35 +292,143 @@ code,
   color: var(--teal) !important;
 }
 
-/* tooltip: data-tip on any element */
+/* tooltip: data-tip on any element.
+   Пока подсказка скрыта, псевдоэлемента нет совсем: иначе невидимый текст расширяет
+   прокручиваемую область ленты и панели, и появляются горизонтальные полосы прокрутки. */
 [data-tip] {
   position: relative;
 }
 
 [data-tip]::after {
-  content: attr(data-tip);
+  --tip-x: -50%;
+  --tip-dy: 4px;
   position: absolute;
   bottom: calc(100% + 8px);
   left: 50%;
-  transform: translate(-50%, 4px);
+  transform: translate(var(--tip-x), 0);
   padding: 6px 10px;
   border: 1px solid var(--line2);
   border-radius: 8px;
-  background: #0f0c10;
+  background: var(--tip-bg);
   color: var(--text);
   font: 600 12px/1.2 var(--font);
   white-space: nowrap;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.12s, transform 0.12s;
   z-index: 50;
 }
 
 [data-tip]:hover::after,
 [data-tip]:focus-visible::after {
-  opacity: 1;
-  transform: translate(-50%, 0);
-  transition-delay: 0.35s;
+  content: attr(data-tip);
+  animation: tip-in 0.12s ease-out 0.35s both;
+}
+
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--tip-x), var(--tip-dy));
+  }
+}
+
+/* подсказка снизу — для кнопок у верхнего края экрана */
+.tip-below [data-tip]::after {
+  --tip-dy: -4px;
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
+/* подсказка прижата к правому краю кнопки — для кнопок у правого края колонки */
+.tip-end [data-tip]::after,
+[data-tip].tip-end::after {
+  --tip-x: 0;
+  left: auto;
+  right: 0;
+}
+
+/* ---------- полосы прокрутки: тонкие, в цвет темы, видны при наведении ----------
+   (только с мышью: на телефонах остаются системные индикаторы) */
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-color: transparent;
+    background-clip: padding-box;
+  }
+
+  :hover::-webkit-scrollbar-thumb {
+    background-color: var(--surface3);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--line2);
+  }
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface3) transparent;
+  }
+}
+
+/* ---------- переключатель темы (кнопки рисует theme.js) ---------- */
+[data-theme-switch]:empty {
+  display: none;
+}
+
+.theme-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg2);
+}
+
+.theme-switch button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text3);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.theme-switch button:hover {
+  color: var(--text);
+}
+
+.theme-switch button[aria-pressed="true"] {
+  background: var(--surface3);
+  color: var(--text);
+}
+
+.theme-switch .i {
+  width: 14px;
+  height: 14px;
+}
+
+/* у последней кнопки подсказка прижата к правому краю, чтобы не вылезать за экран */
+.theme-switch button:last-child::after {
+  --tip-x: 0;
+  left: auto;
+  right: 0;
 }
 
 /* ---------- forms ---------- */
@@ -280,7 +457,7 @@ code,
   padding: 0 14px;
   border: 1px solid var(--line2);
   border-radius: 10px;
-  background: rgba(20, 16, 22, 0.7);
+  background: rgb(var(--well-rgb) / 0.7);
   color: var(--text);
   font: 15px var(--font);
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -291,7 +468,7 @@ code,
 }
 
 .input:hover {
-  border-color: #4d4250;
+  border-color: var(--line-hover);
 }
 
 .input:focus {
@@ -318,7 +495,7 @@ code,
   border: 1px solid rgba(227, 38, 63, 0.4);
   border-radius: 10px;
   background: rgba(227, 38, 63, 0.1);
-  color: #ffb3bd;
+  color: var(--alert-text);
   font-size: 14px;
 }
 
@@ -362,7 +539,7 @@ code,
 }
 
 .chip span:hover {
-  border-color: #4d4250;
+  border-color: var(--line-hover);
   color: var(--text);
 }
 
@@ -395,7 +572,7 @@ code,
   height: 64px;
   border: 1px solid var(--line2);
   border-radius: 12px;
-  background: rgba(20, 16, 22, 0.7);
+  background: rgb(var(--well-rgb) / 0.7);
   font: 600 28px var(--mono);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -524,7 +701,7 @@ code,
   padding: 10px 16px 10px 12px;
   border: 1px solid var(--line2);
   border-radius: 12px;
-  background: rgba(30, 24, 32, 0.96);
+  background: var(--toast-bg);
   box-shadow: var(--shadow);
   font-size: 14px;
   font-weight: 600;
@@ -538,7 +715,7 @@ code,
   height: 22px;
   border-radius: 50%;
   background: var(--teal);
-  color: #0d2a24;
+  color: var(--on-teal);
 }
 
 .toast .badge .i {

@@ -15,8 +15,24 @@ body.page {
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  background: linear-gradient(160deg, #18121b 0%, #141016 45%, #120e13 100%);
+  background: var(--backdrop);
   pointer-events: none;
+}
+
+:root {
+  --backdrop: linear-gradient(160deg, #18121b 0%, #141016 45%, #120e13 100%);
+  --blob-red: 140 16 35;
+  --blob-violet: 88 44 130;
+  --blob-teal: 24 110 96;
+  --vignette-rgb: 12 9 13;
+}
+
+:root[data-theme="light"] {
+  --backdrop: linear-gradient(160deg, #fbf7f4 0%, #f7f2ef 45%, #f1e9e5 100%);
+  --blob-red: 244 169 180;
+  --blob-violet: 217 200 242;
+  --blob-teal: 159 227 211;
+  --vignette-rgb: 230 219 214;
 }
 
 .blob {
@@ -32,7 +48,7 @@ body.page {
   bottom: -18vh;
   width: 56vw;
   height: 56vw;
-  background: radial-gradient(circle, rgba(140, 16, 35, 0.9), rgba(140, 16, 35, 0) 70%);
+  background: radial-gradient(circle, rgb(var(--blob-red) / 0.9), rgb(var(--blob-red) / 0) 70%);
   animation: drift-a 26s ease-in-out infinite alternate;
 }
 
@@ -41,7 +57,7 @@ body.page {
   top: -22vh;
   width: 48vw;
   height: 48vw;
-  background: radial-gradient(circle, rgba(88, 44, 130, 0.75), rgba(88, 44, 130, 0) 70%);
+  background: radial-gradient(circle, rgb(var(--blob-violet) / 0.75), rgb(var(--blob-violet) / 0) 70%);
   animation: drift-b 32s ease-in-out infinite alternate;
 }
 
@@ -50,7 +66,7 @@ body.page {
   bottom: -26vh;
   width: 44vw;
   height: 44vw;
-  background: radial-gradient(circle, rgba(24, 110, 96, 0.55), rgba(24, 110, 96, 0) 70%);
+  background: radial-gradient(circle, rgb(var(--blob-teal) / 0.55), rgb(var(--blob-teal) / 0) 70%);
   animation: drift-c 29s ease-in-out infinite alternate;
 }
 
@@ -81,7 +97,7 @@ body.page {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse at center, rgba(20, 16, 22, 0) 50%, rgba(12, 9, 13, 0.6) 100%);
+  background: radial-gradient(ellipse at center, rgb(var(--vignette-rgb) / 0) 50%, rgb(var(--vignette-rgb) / 0.6) 100%);
 }
 
 /* ---------- каркас страницы ---------- */
@@ -104,6 +120,23 @@ body.page {
   height: 26px;
 }
 
+/* переключатель темы в правом верхнем углу — по центру строки с логотипом */
+.corner-theme {
+  position: absolute;
+  top: 26px;
+  right: 40px;
+  z-index: 2;
+  background: rgb(var(--glass-rgb) / 0.72);
+  backdrop-filter: blur(10px);
+  opacity: 0.8;
+  transition: opacity 0.15s;
+}
+
+.corner-theme:hover,
+.corner-theme:focus-within {
+  opacity: 1;
+}
+
 .center {
   flex: 1;
   display: grid;
@@ -123,7 +156,7 @@ body.page {
   position: absolute;
   inset: -12% -18%;
   z-index: -1;
-  background: radial-gradient(ellipse at center, rgba(20, 16, 22, 0.82) 0%, rgba(20, 16, 22, 0.55) 45%, rgba(20, 16, 22, 0) 72%);
+  background: radial-gradient(ellipse at center, rgb(var(--bg-rgb) / 0.82) 0%, rgb(var(--bg-rgb) / 0.55) 45%, rgb(var(--bg-rgb) / 0) 72%);
   pointer-events: none;
 }
 
@@ -193,7 +226,7 @@ body.page {
   padding: 12px 22px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(20, 16, 22, 0.72);
+  background: rgb(var(--glass-rgb) / 0.72);
   backdrop-filter: blur(10px);
   list-style: none;
   color: var(--text2);
@@ -221,7 +254,7 @@ body.page {
   padding: 40px 44px;
   border: 1px solid var(--line2);
   border-radius: 22px;
-  background: rgba(26, 21, 28, 0.86);
+  background: rgb(var(--glass-rgb) / 0.86);
   backdrop-filter: blur(18px) saturate(1.1);
   box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
@@ -285,7 +318,7 @@ body.page {
   padding: 22px 24px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(20, 16, 22, 0.55);
+  background: rgb(var(--well-rgb) / 0.55);
 }
 
 .copy-field {
@@ -296,7 +329,7 @@ body.page {
   padding: 0 8px 0 16px;
   border: 1px solid var(--line2);
   border-radius: 12px;
-  background: rgba(20, 16, 22, 0.8);
+  background: rgb(var(--well-rgb) / 0.8);
 }
 
 .copy-field > .i {
@@ -351,7 +384,7 @@ body.page {
   height: 64px;
   border: 1px solid var(--line2);
   border-radius: 12px;
-  background: rgba(20, 16, 22, 0.8);
+  background: rgb(var(--well-rgb) / 0.8);
   font: 600 30px var(--mono);
 }
 
@@ -447,6 +480,11 @@ body.page {
 @media (max-width: 720px) {
   .corner-logo {
     margin: 20px 0 0 20px;
+  }
+
+  .corner-theme {
+    top: 18px;
+    right: 20px;
   }
 
   .glass {

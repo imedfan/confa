@@ -17,7 +17,7 @@ body.chat {
   flex-shrink: 0;
   padding: 0 20px 0 28px;
   border-bottom: 1px solid var(--line);
-  background: rgba(20, 16, 22, 0.92);
+  background: rgb(var(--bg-rgb) / 0.92);
 }
 
 .tb-logo {
@@ -90,9 +90,9 @@ body.chat {
 
 .feed {
   flex: 1;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-color: var(--surface3) transparent;
 }
 
 .feed-inner {
@@ -339,7 +339,7 @@ body.chat {
   overflow: hidden;
   border: 1px solid var(--line2);
   border-radius: 12px;
-  background: #110d12;
+  background: var(--code-bg);
 }
 
 .code-head {
@@ -376,7 +376,7 @@ body.chat {
   margin: 0;
   padding: 14px 16px;
   overflow-x: auto;
-  color: #e6dcd8;
+  color: var(--code-text);
   font: 14px/1.6 var(--mono);
 }
 
@@ -391,7 +391,7 @@ body.chat {
   border: 1px solid var(--line2);
   border-radius: 10px;
   background: var(--surface2);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-sm);
   opacity: 0;
   pointer-events: none;
   transform: translateY(4px);
@@ -448,8 +448,8 @@ body.chat {
   padding: 16px 18px;
   border: 1px solid rgba(244, 183, 64, 0.35);
   border-radius: 14px;
-  background: linear-gradient(rgba(244, 183, 64, 0.08), rgba(244, 183, 64, 0.08)), #1a1513;
-  box-shadow: 0 10px 30px rgba(10, 7, 11, 0.6);
+  background: linear-gradient(rgba(244, 183, 64, 0.08), rgba(244, 183, 64, 0.08)), var(--paused-bg);
+  box-shadow: var(--shadow-sm);
 }
 
 .pb-icon {
@@ -613,6 +613,7 @@ body.chat {
   gap: 28px;
   width: 400px;
   flex-shrink: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 24px 28px;
   border-left: 1px solid var(--line);
@@ -837,6 +838,10 @@ body.chat {
   display: none;
 }
 
+.side-theme {
+  display: none;
+}
+
 /* ---------- диалог приглашения ---------- */
 .dialog {
   width: min(620px, calc(100vw - 24px));
@@ -844,13 +849,13 @@ body.chat {
   padding: 32px 36px;
   border: 1px solid var(--line2);
   border-radius: 20px;
-  background: #1c171e;
+  background: var(--dialog-bg);
   color: var(--text);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-lg);
 }
 
 .dialog::backdrop {
-  background: rgba(10, 7, 11, 0.7);
+  background: var(--overlay);
   backdrop-filter: blur(3px);
 }
 
@@ -904,7 +909,7 @@ body.chat {
 
 .step-num.done {
   background: var(--teal);
-  color: #0d2a24;
+  color: var(--on-teal);
 }
 
 .step-num .i {
@@ -918,7 +923,7 @@ body.chat {
   padding: 16px 18px;
   border: 1px solid var(--line2);
   border-radius: 12px;
-  background: #110d12;
+  background: var(--code-bg);
   color: var(--text);
   font: 14px/1.7 var(--mono);
   white-space: pre-wrap;
@@ -980,6 +985,7 @@ body.chat {
   .tb-logo,
   .tb-logo-sep,
   .tb-actions .tb-sep,
+  .tb-actions .theme-switch,
   #state,
   #copy-code,
   .tb-actions .lbl {
@@ -1026,7 +1032,14 @@ body.chat {
 
   .side.open {
     transform: none;
-    box-shadow: -20px 0 60px rgba(0, 0, 0, 0.5);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .side-theme {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
   }
 
   .side-scrim {
@@ -1034,7 +1047,7 @@ body.chat {
     inset: 0;
     z-index: 19;
     display: block;
-    background: rgba(10, 7, 11, 0.6);
+    background: var(--overlay);
   }
 
   .feed-inner {

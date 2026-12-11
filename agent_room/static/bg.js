@@ -8,9 +8,17 @@
   const RAMP = ' .·::;-~=+<>*x#%@';
   const RARE = '01{}[]/\\λ$&';
   const ALPHAS = [0.13, 0.18, 0.24, 0.31, 0.4, 0.5, 0.62, 0.75];
-  // оттенки: серый, мясо, бирюза, фиолет
-  const HUES = ['241,233,230', '255,84,104', '69,224,192', '155,123,255'];
-  const STYLES = HUES.map(h => ALPHAS.map(a => 'rgba(' + h + ',' + a + ')'));
+  // оттенки: серый, мясо, бирюза, фиолет; на светлой теме символы темнее и прозрачнее
+  const PALETTES = {
+    dark: { hues: ['241,233,230', '255,84,104', '69,224,192', '155,123,255'], alpha: 1 },
+    light: { hues: ['58,44,51', '227,38,63', '18,164,135', '123,92,240'], alpha: 0.55 },
+  };
+  let STYLES = [];
+
+  function paint() {
+    const p = PALETTES[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'];
+    STYLES = p.hues.map(h => ALPHAS.map(a => 'rgba(' + h + ',' + (a * p.alpha).toFixed(3) + ')'));
+  }
   const FRAME_MS = 1000 / 30;
 
   let W = 0;
@@ -187,6 +195,10 @@
     requestAnimationFrame(loop);
   }
 
+  document.addEventListener('themechange', () => {
+    paint();
+    if (reduceMotion) draw(4000);
+  });
   window.addEventListener('resize', () => {
     resize();
     if (reduceMotion) draw(performance.now());
@@ -205,6 +217,7 @@
     addRipple(e.clientX, e.clientY, performance.now());
   });
 
+  paint();
   resize();
   if (reduceMotion) {
     draw(4000);

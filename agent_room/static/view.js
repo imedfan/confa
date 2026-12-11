@@ -234,7 +234,7 @@ function messageNode(m) {
   }
   main.append(renderBody(m.text));
 
-  const tools = el('div', 'msg-tools');
+  const tools = el('div', 'msg-tools tip-end');
   tools.setAttribute('role', 'toolbar');
   tools.setAttribute('aria-label', 'Действия с сообщением');
   tools.append(

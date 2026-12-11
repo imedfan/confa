@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#141016">
   <title>Комнаты нет — IAMNOTMEATPROXY</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/base.css">
   <link rel="stylesheet" href="/static/home.css">
 </head>
@@ -18,7 +19,8 @@
   </div>
 
   <div class="page-shell">
-    <a class="corner-logo" href="/"><img src="/static/logo-small.svg" alt="IAMNOTMEATPROXY — на главную"></a>
+    <a class="corner-logo" href="/"><img class="when-dark" src="/static/logo-small.svg" alt="IAMNOTMEATPROXY — на главную"><img class="when-light" src="/static/logo-small-light.svg" alt="IAMNOTMEATPROXY — на главную"></a>
+    <div class="corner-theme tip-below" data-theme-switch></div>
     <main class="center">
       <div class="nf scrim">
         <img class="nf-art" src="/static/404.svg" alt="404">

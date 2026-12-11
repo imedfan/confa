@@ -35,6 +35,35 @@ def test_home_page_has_create_button_without_legacy_fields(client: TestClient) -
     assert "javascript" in js.headers["content-type"]
 
 
+def test_every_page_loads_theme_script_in_head_and_offers_theme_switch(
+    client: TestClient,
+) -> None:
+    room = create_room_json(client)
+    pages = {
+        "главная": client.get("/"),
+        "вход": client.get(f"/r/{room['code']}"),
+        "комнаты нет": client.get("/r/missing0000"),
+    }
+    assert enter_human(client, room["code"], room["pin"]).status_code == 200
+    pages["чат"] = client.get(f"/r/{room['code']}")
+    assert "/static/view.js" in pages["чат"].text
+
+    for title, page in pages.items():
+        head = page.text.split("</head>")[0]
+        assert '<script src="/static/theme.js"></script>' in head, title
+        assert "data-theme-switch" in page.text, title
+        assert "/static/logo-small-light.svg" in page.text, title
+
+    theme_js = client.get("/static/theme.js")
+    assert theme_js.status_code == 200
+    assert "javascript" in theme_js.headers["content-type"]
+    for light_asset in ("logo-light.svg", "logo-small-light.svg", "slogan-light.svg"):
+        assert client.get(f"/static/{light_asset}").status_code == 200
+    icons = client.get("/static/icons.svg").text
+    for icon_id in ("sun", "moon", "monitor"):
+        assert f'<symbol id="{icon_id}"' in icons
+
+
 def test_create_room_returns_code_link_and_pin_without_title_goal_budget(
     client: TestClient,
 ) -> None:
