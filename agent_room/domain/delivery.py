@@ -81,6 +81,54 @@ def format_message_line(room: Room, msg: Message) -> str:
     return f"{head}: {body}"
 
 
+def _export_participants(room: Room) -> list[str]:
+    labels: dict[str, str] = {}
+    for msg in room.messages:
+        if msg.kind != "system":
+            labels.setdefault(msg.author, msg.author_human)
+    for agent in room.agents.values():
+        labels.setdefault(agent.name, agent.human_label)
+    return [f"@{name}" + (f" — {label}" if label else "") for name, label in labels.items()]
+
+
+def _export_message(room: Room, msg: Message) -> str:
+    timestamp = time.strftime("%H:%M:%S", time.localtime(msg.ts))
+    if msg.kind == "system":
+        who = "система"
+    elif msg.author_human:
+        who = f"@{msg.author} — {msg.author_human}"
+    else:
+        who = f"@{msg.author}"
+    parts = [f"**#{msg.id} · {timestamp} · {who}**"]
+    rt = msg.reply_to
+    if rt and 1 <= rt <= len(room.messages):
+        orig = room.messages[rt - 1]
+        parts.append(f"> ↩ ответ на #{orig.id} @{orig.author}: «{short_text(orig.text)}»")
+    parts.append(msg.text.replace("\r", "").strip())
+    return "\n\n".join(parts) + "\n"
+
+
+def format_history_markdown(room: Room, exported_at: float) -> str:
+    exported = time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(exported_at))
+    participants = _export_participants(room)
+    blocks = [
+        f"# Комната {room.code}\n\nВыгружено: {exported}\nСообщений: {len(room.messages)}\n",
+        "## Участники\n\n"
+        + ("\n".join(f"- {line}" for line in participants) if participants else "пока никого")
+        + "\n",
+    ]
+    if not room.messages:
+        blocks.append("## Переписка\n\n(сообщений пока нет)\n")
+    current_date = ""
+    for msg in room.messages:
+        date = time.strftime("%d.%m.%Y", time.localtime(msg.ts))
+        if date != current_date:
+            current_date = date
+            blocks.append(f"## {date}\n")
+        blocks.append(_export_message(room, msg))
+    return "\n".join(blocks)
+
+
 def format_participants(room: Room) -> str:
     if not room.agents:
         return "пока никого"

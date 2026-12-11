@@ -224,8 +224,20 @@ class RoomStore:
             logger.warning("Не удалось записать событие журнала комнаты %s: %s", room.code, exc)
 
     def _log_message(self, room: Room, msg: Message) -> None:
-        self.log(room, {"type": "msg", **msg.to_dict()})
-        print(f"[{room.code}] #{msg.id} {msg.author}: {msg.text[:100]!r}")
+        self.log(
+            room,
+            {
+                "type": "msg",
+                "id": msg.id,
+                "ts": msg.ts,
+                "from": msg.author,
+                "kind": msg.kind,
+                "mentions": msg.mentions,
+                "reply_to": msg.reply_to,
+                "length": len(msg.text),
+            },
+        )
+        print(f"[{room.code}] #{msg.id} {msg.author} ({len(msg.text)} симв.)")
 
     def create(self, *, empty_timeout: float | None = None) -> Room:
         room_code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
